@@ -23,7 +23,8 @@ internal readonly record struct PacketLine(long Owner, Guid RuleId, bool IsOutbo
 /// <paramref name="WireBytes"/> is what that limit counts, headers and all.
 /// </summary>
 internal readonly record struct PacketTraffic(int Bytes, ConnectionInfo? Connection = null,
-    TrafficScope Scope = TrafficScope.All, bool IsInternet = false, bool Repeated = false, int WireBytes = 0);
+    TrafficScope Scope = TrafficScope.All, bool IsInternet = false, bool Repeated = false, int WireBytes = 0,
+    bool? ProxyUpload = null);
 
 internal readonly struct QueuedPacket(byte[] data, int length, WinDivertAddress address, long epoch, long queuedAt = 0,
     PacketTraffic traffic = default)

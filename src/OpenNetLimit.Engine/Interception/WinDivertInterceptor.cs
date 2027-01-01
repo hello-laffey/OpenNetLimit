@@ -16,6 +16,7 @@ public sealed class WinDivertInterceptor : IPacketInterceptor
     private readonly IRateLimiter _rateLimiter;
     private readonly IRuleEngine _ruleEngine;
     private readonly ITrafficMonitor _trafficMonitor;
+    private readonly ProxyListeners? _proxies;
     private readonly PacketScheduler _scheduler = new();
 
     /// <summary>
@@ -36,6 +37,8 @@ public sealed class WinDivertInterceptor : IPacketInterceptor
     private readonly TunnelAdapters _tunnelAdapters;
     private readonly LookupPortTunnels _lookupPortTunnels = new();
     private readonly UdpFragments _udpFragments = new();
+    private readonly PacketAddresses _networkAddresses = new();
+    private readonly PacketAddresses _forwardAddresses = new();
     private readonly SocketOwners _socketOwners;
     private readonly IServiceHosts _serviceHosts;
     private readonly IProcessFamilies? _families;
@@ -371,6 +374,7 @@ public sealed class WinDivertInterceptor : IPacketInterceptor
         _rateLimiter = rateLimiter;
         _ruleEngine = ruleEngine;
         _trafficMonitor = trafficMonitor;
+        _proxies = (trafficMonitor as TrafficMonitor)?.Proxies;
         _serviceHosts = serviceHosts;
         _families = families;
         _preflight = new DriverPreflight(driverService);
@@ -727,6 +731,7 @@ public sealed class WinDivertInterceptor : IPacketInterceptor
                 ProcessId = processId,
                 ProcessName = identity.Name,
                 Action = "Established",
+                Route = ConnectionRoute(flowKey, processId, identity.Name),
                 Protocol = flowKey.Protocol.ToString(),
                 LocalEndpoint = $"{flowKey.LocalAddress}:{flowData.LocalPort}",
                 RemoteEndpoint = $"{flowKey.RemoteAddress}:{flowData.RemotePort}",
@@ -1055,9 +1060,12 @@ public sealed class WinDivertInterceptor : IPacketInterceptor
     /// </summary>
     internal bool ProcessNetworkPacket(Memory<byte> packet, WinDivertAddress addr)
     {
-        var parsed = ParsePacket(packet);
+        var parsed = ParsePacket(packet, _networkAddresses);
         if (parsed is { } readable)
-            _udpFragments.Saw(packet.Span, readable.flowKey);
+        {
+            if (readable.flowKey.Protocol == TransportProtocol.Udp)
+                _udpFragments.Saw(packet.Span, readable.flowKey);
+        }
         else if (_udpFragments.TryFind(packet.Span, out var datagram, out int partLength))
             parsed = (datagram, partLength, Memory<byte>.Empty, false);
         if (parsed is null)
@@ -1174,22 +1182,17 @@ public sealed class WinDivertInterceptor : IPacketInterceptor
         else if (tcp is { NameUnchecked: true } && (_flowTracker as FlowTracker)?.NamesSettled(connection) == true)
         {
             tcp.NameUnchecked = false;
-            if (resolvedDomain is null && protection == ProcessProtection.None && PcLimitScope.ScopeOf(remoteAddr,
-                addr.Loopback, side == TunnelAdapters.Side.PastALink) == TrafficScope.Internet)
-                (_ruleEngine as RuleEngine)?.CountUnnamed(processName, connection.ProcessPath, remoteAddr, remotePort,
+            if (resolvedDomain is null && protection == ProcessProtection.None && _ruleEngine is RuleEngine { HasRules: true } rules
+                && PcLimitScope.ScopeOf(remoteAddr, addr.Loopback, side == TunnelAdapters.Side.PastALink) == TrafficScope.Internet)
+                rules.CountUnnamed(processName, connection.ProcessPath, remoteAddr, remotePort,
                     protocolStr, _countryLookup?.Invoke(remoteAddr), _serviceHosts.ServicesIn(processId),
                     side == TunnelAdapters.Side.PastALink);
         }
         bool blockedByRule = matchingRule?.Action == RuleAction.Block;
         if (matchingRule is null && !waitsForHello && _askGate is { Enabled: true } askGate)
         {
-            var verdict = askGate.Check(processId, processName, connection.ProcessPath, protection,
-                addr.Loopback, remoteAddr, remotePort, protocolStr, resolvedDomain,
-                () => _families?.HeadOf(processId) is not null || _ruleEngine.HasRuleFor(processName, connection.ProcessPath,
-                    _serviceHosts.ServicesIn(processId)),
-                () => (_ruleEngine as RuleEngine)?.AwaitsPublisherOf(processName, connection.ProcessPath,
-                    _serviceHosts.ServicesIn(processId)) == true,
-                connection);
+            var verdict = CheckAsk(askGate, connection, processName, protection, addr.Loopback, endpoints,
+                protocolStr, resolvedDomain);
             if (verdict != AskGate.Verdict.Pass)
             {
                 // Held, not blocked: nothing counts, and the app still shows in the list.
@@ -1201,6 +1204,7 @@ public sealed class WinDivertInterceptor : IPacketInterceptor
                         ProcessId = processId,
                         ProcessName = processName,
                         Action = "Waiting",
+                        Route = ConnectionRoute(connection.FlowKey, processId, processName),
                         Protocol = protocolStr,
                         LocalEndpoint = $"{endpoints.LocalAddress}:{endpoints.LocalPort}",
                         RemoteEndpoint = $"{endpoints.RemoteAddress}:{endpoints.RemotePort}",
@@ -1210,7 +1214,11 @@ public sealed class WinDivertInterceptor : IPacketInterceptor
                 return false;
             }
         }
-        if (Drops(protection, matchingRule, _rateLimiter.IsBlocked(processId)))
+        // A process bucket holds a block or a quota throttle too, even without a matching rule.
+        // Only its absence and no PC limit let one lookup stand in for all the limit checks.
+        bool unrestricted = matchingRule is null && _rateLimiter is ProcessRateLimiter { PcLimit: null } limiter
+            && !limiter.HasLimit(processId);
+        if (!unrestricted && Drops(protection, matchingRule, _rateLimiter.IsBlocked(processId)))
         {
             // It carries nothing and says the connection is over, so the end it's for gets to hear it.
             if (segment.IsReset)
@@ -1227,6 +1235,7 @@ public sealed class WinDivertInterceptor : IPacketInterceptor
                     ProcessId = processId,
                     ProcessName = processName,
                     Action = "Blocked",
+                    Route = ConnectionRoute(connection.FlowKey, processId, processName),
                     Protocol = protocolStr,
                     LocalEndpoint = $"{endpoints.LocalAddress}:{endpoints.LocalPort}",
                     RemoteEndpoint = $"{endpoints.RemoteAddress}:{endpoints.RemotePort}",
@@ -1245,15 +1254,18 @@ public sealed class WinDivertInterceptor : IPacketInterceptor
             return false;
         }
 
-        bool kernel = processId == SocketOwners.SystemProcessId;
+        // Even without a limit now, remember tunnels for a later limit and keep each packet
+        // behind anything its flow still has queued under the old one (Apply).
+        bool tunnelOnLookupPort = processId == SocketOwners.SystemProcessId
+            && _lookupPortTunnels.Saw(flowKey.Protocol, endpoints, payloadLength);
         var line = LineOf(_rateLimiter, processId, matchingRule, isOutbound, FlowIdOf(flowKey));
         bool carriesAWindowsVpn = protection == ProcessProtection.Windows
             && (CarriesAWindowsVpn(processId, remoteAddr)
                 || CarriesATransitionTunnel(processId, flowKey.Protocol, endpoints.LocalPort, remoteAddr));
-        var fate = Charge(_rateLimiter, _scheduler, processId, protection, flowKey.Protocol, remotePort,
-            payloadLength, closesFlow, isOutbound, remoteAddr, addr.Loopback, side, out var delay,
-            carriesAWindowsVpn: carriesAWindowsVpn,
-            tunnelOnLookupPort: kernel && _lookupPortTunnels.Saw(flowKey.Protocol, endpoints, payloadLength),
+        var delay = TimeSpan.Zero;
+        var fate = unrestricted ? PacketFate.Send : Charge(_rateLimiter, _scheduler, processId, protection,
+            flowKey.Protocol, remotePort, payloadLength, closesFlow, isOutbound, remoteAddr, addr.Loopback, side,
+            out delay, carriesAWindowsVpn: carriesAWindowsVpn, tunnelOnLookupPort: tunnelOnLookupPort,
             matchingRule: matchingRule, waitsIn: line, headerBytes: headerBytes);
 
         if (fate != PacketFate.Drop)
@@ -1263,10 +1275,17 @@ public sealed class WinDivertInterceptor : IPacketInterceptor
         // A VPN's traffic crosses twice, and the PC's totals count the side the whole-PC limit does.
         bool repeated = side == TunnelAdapters.Side.CountedOnItsCarrier || carriesAWindowsVpn;
         bool isInternet = !repeated && scope == TrafficScope.Internet;
-        var traffic = new PacketTraffic(payloadLength, connection, scope, isInternet, repeated, payloadLength + headerBytes);
+        // WinDivert presents both directions of loopback as outbound. Use the actual source
+        // and destination to charge the client's socket, not the proxy sending the reply.
+        // Keep enforcement and scheduling on the original flow, and count only on delivery.
+        bool? proxyUpload = null;
+        var owner = connection;
+        if (scope == TrafficScope.All && _proxies is not null && payloadLength > 0)
+            owner = ProxyClient(flowKey, connection, out proxyUpload) ?? connection;
+        var traffic = new PacketTraffic(payloadLength, owner, scope, isInternet, repeated, payloadLength + headerBytes, proxyUpload);
         if (Apply(fate, line, packet, addr, delay, _scheduler, payloadLength > 0 || closesFlow, traffic))
         {
-            Count(connection, traffic, isOutbound);
+            Count(owner, traffic, isOutbound);
             return true;
         }
         // One the limit drops isn't traffic either: the app sends or gets it again, and that one
@@ -1276,27 +1295,77 @@ public sealed class WinDivertInterceptor : IPacketInterceptor
         return false;
     }
 
+    private string ConnectionRoute(in FlowKey flow, uint pid, string name)
+    {
+        var scope = flow.LocalAddress.Equals(flow.RemoteAddress) ? TrafficScope.All
+            : PcLimitScope.ScopeOf(flow.RemoteAddress, loopback: false, pastALink: false);
+        bool client = scope == TrafficScope.All && _proxies?.IsListener(flow.Protocol, flow.RemoteAddress, flow.RemotePort) == true;
+        bool forwarding = scope == TrafficScope.All
+            ? _proxies?.IsListener(flow.Protocol, flow.LocalAddress, flow.LocalPort) == true
+            : _proxies?.IsProxy(pid, name) == true;
+        return ConnectionLogEntry.RouteOf(scope, client, forwarding);
+    }
+
+    private ConnectionInfo? ProxyClient(in FlowKey packet, ConnectionInfo owner, out bool? upload)
+    {
+        upload = null;
+        var proxies = _proxies!;
+        bool toProxy = proxies.IsListener(packet.Protocol, packet.RemoteAddress, packet.RemotePort);
+        if (!toProxy && !proxies.IsListener(packet.Protocol, packet.LocalAddress, packet.LocalPort))
+            return null;
+
+        var key = toProxy ? packet : new FlowKey(packet.Protocol, packet.RemoteAddress, packet.RemotePort,
+            packet.LocalAddress, packet.LocalPort);
+        var client = owner.FlowKey == key ? owner : _flowTracker.LookupConnection(key);
+        // LookupConnection also looks in reverse. Never credit a listener when the client is unknown.
+        if (client?.FlowKey != key && _socketOwners.TryAdopt(key, isOutbound: true))
+            client = _flowTracker.LookupConnection(key);
+        if (client is not { IsActive: true } || client.FlowKey != key || client.ProcessId is 0 or 4)
+            return null;
+        upload = toProxy;
+        return client;
+    }
+
+    // Keep the captured locals here: otherwise every packet allocates a closure even with Ask off.
+    private AskGate.Verdict CheckAsk(AskGate gate, ConnectionInfo connection, string processName,
+        ProcessProtection protection, bool loopback, in PacketEndpoints endpoints, string protocol, string? resolvedDomain)
+    {
+        uint processId = connection.ProcessId;
+        return gate.Check(processId, processName, connection.ProcessPath, protection,
+            loopback, endpoints.RemoteAddress, endpoints.RemotePort, protocol, resolvedDomain,
+            () => _families?.HeadOf(processId) is not null || _ruleEngine.HasRuleFor(processName, connection.ProcessPath,
+                _serviceHosts.ServicesIn(processId)),
+            () => (_ruleEngine as RuleEngine)?.AwaitsPublisherOf(processName, connection.ProcessPath,
+                _serviceHosts.ServicesIn(processId)) == true,
+            connection);
+    }
+
     /// <summary>
     /// Counts a packet that waited for a limit as it leaves. Its flow has a new entry if it closed
     /// or was named again meanwhile, and that one carries on from what the old one moved.
     /// </summary>
     private void CountDelayed(PacketTraffic traffic, bool isOutbound)
     {
-        if (traffic.Connection is { } connection)
-            Count(_flowTracker.LookupConnection(connection.FlowKey) ?? connection, traffic, isOutbound);
+        if (traffic.Connection is not { } connection)
+            return;
+        var entry = _flowTracker.LookupConnection(connection.FlowKey) ?? connection;
+        if (traffic.ProxyUpload.HasValue && (entry.FlowKey != connection.FlowKey || entry.ProcessId != connection.ProcessId))
+            entry = connection;
+        Count(entry, traffic, isOutbound);
     }
 
     /// <summary>Counts a packet that's sent on for its app, and on its flow's <paramref name="entry"/>.</summary>
     private void Count(ConnectionInfo entry, PacketTraffic traffic, bool isOutbound)
     {
         var connection = traffic.Connection!;
+        isOutbound = traffic.ProxyUpload ?? isOutbound;
         if (isOutbound)
             entry.AddBytesSent(traffic.Bytes);
         else
             entry.AddBytesReceived(traffic.Bytes);
         _trafficMonitor.RecordBytes(connection.ProcessId, connection.ProcessName, traffic.Bytes, isOutbound,
             connection.ProcessPath, connection.IdentifiedAt, FlowTracker.IdentifiedAtTickMs(connection), traffic.Scope,
-            traffic.Repeated);
+            traffic.Repeated, viaProxy: traffic.ProxyUpload.HasValue);
         if (traffic.IsInternet)
             _trafficMonitor.RecordInternetBytes(traffic.WireBytes, traffic.Bytes, isOutbound);
     }
@@ -1324,12 +1393,15 @@ public sealed class WinDivertInterceptor : IPacketInterceptor
             ? tracker.NamesOf(connection, _dnsCache, remote)
             : _dnsCache.LookupDomains(remote);
         var resolvedDomain = resolvedDomains is { Count: > 0 } ? resolvedDomains[0] : null;
+        // NamesOf must still learn the opening name for a later rule, Ask or a quota block.
+        // An ordinary app needs neither services nor a family lookup when there's no rule to match.
+        bool mayBeProtected = ProtectedProcesses.MayBeProtected(connection.ProcessName);
+        if (!mayBeProtected && _ruleEngine is RuleEngine { HasRules: false })
+            return (null, ProcessProtection.None, resolvedDomain);
         var countryCode = _countryLookup is not null && (_ruleEngine as RuleEngine)?.HasCountryRules != false
             ? _countryLookup(remote)
             : null;
-        var tokenCheck = ProtectedProcesses.MayBeProtected(connection.ProcessName)
-            ? ProcessToken.CheckCached(connection.ProcessId)
-            : TokenCheck.NotChecked;
+        var tokenCheck = mayBeProtected ? ProcessToken.CheckCached(connection.ProcessId) : TokenCheck.NotChecked;
         var (rule, protection) = Attribute(_ruleEngine, _serviceHosts, connection.ProcessId, connection.ProcessName,
             connection.ProcessPath, remote, remotePort, protocol, resolvedDomain, countryCode, tokenCheck,
             resolvedDomains, loopback, pastALink: side == TunnelAdapters.Side.PastALink, _families?.HeadOf(connection.ProcessId));
@@ -1423,7 +1495,7 @@ public sealed class WinDivertInterceptor : IPacketInterceptor
     /// </summary>
     internal bool ProcessForwardPacket(Memory<byte> packet, WinDivertAddress addr)
     {
-        var parsed = ParsePacket(packet);
+        var parsed = ParsePacket(packet, _forwardAddresses);
         if (parsed is null)
             return ChargeUnparsed(_forwardScheduler, packet, addr, forwarded: true);
 
@@ -1806,17 +1878,39 @@ public sealed class WinDivertInterceptor : IPacketInterceptor
     }
 
     /// <summary>
+    /// Reuse addresses, never flow owners or decisions. Each packet loop has its own fixed table.
+    /// The last byte picks a slot, not a match: compare the whole address, including its family.
+    /// Keep the two ends apart so even peers with the same last byte don't evict each other.
+    /// </summary>
+    internal sealed class PacketAddresses
+    {
+        private readonly IPAddress?[] _slots = new IPAddress?[512];
+
+        public IPAddress Get(ReadOnlySpan<byte> bytes, bool source)
+        {
+            int slot = (source ? 0 : 256) + bytes[^1];
+            var address = _slots[slot];
+            Span<byte> saved = stackalloc byte[16];
+            if (address is not null && address.TryWriteBytes(saved, out int length)
+                && bytes.SequenceEqual(saved[..length]) && (length == 4 || address.ScopeId == 0))
+                return address;
+            return _slots[slot] = new IPAddress(bytes);
+        }
+    }
+
+    /// <summary>
     /// The packet's flow, its payload, and whether it's a TCP FIN or RST, which has to keep its
     /// place behind the data sent before it. Null for anything but TCP or UDP over IP.
     /// Parsed in managed code to avoid per-packet native P/Invoke and buffer pinning overhead.
     /// </summary>
-    internal static (FlowKey flowKey, int payloadLength, Memory<byte> payloadData, bool closesFlow)? ParsePacket(Memory<byte> packet)
+    internal static (FlowKey flowKey, int payloadLength, Memory<byte> payloadData, bool closesFlow)? ParsePacket(
+        Memory<byte> packet, PacketAddresses? addresses = null)
     {
         var span = packet.Span;
         if (span.IsEmpty)
             return null;
 
-        IPAddress srcAddr, dstAddr;
+        ReadOnlySpan<byte> source, destination;
         byte proto;
         int transportOffset;
         int ipEnd;
@@ -1835,8 +1929,8 @@ public sealed class WinDivertInterceptor : IPacketInterceptor
             int totalLen = BinaryPrimitives.ReadUInt16BigEndian(span.Slice(2, 2));
             ipEnd = totalLen >= ihl && totalLen <= span.Length ? totalLen : span.Length;
             proto = span[9];
-            srcAddr = new IPAddress(span.Slice(12, 4));
-            dstAddr = new IPAddress(span.Slice(16, 4));
+            source = span.Slice(12, 4);
+            destination = span.Slice(16, 4);
             transportOffset = ihl;
         }
         else if (version == 6)
@@ -1845,8 +1939,8 @@ public sealed class WinDivertInterceptor : IPacketInterceptor
                 return null;
             int payloadLen = BinaryPrimitives.ReadUInt16BigEndian(span.Slice(4, 2));
             ipEnd = 40 + payloadLen <= span.Length ? 40 + payloadLen : span.Length;
-            srcAddr = new IPAddress(span.Slice(8, 16));
-            dstAddr = new IPAddress(span.Slice(24, 16));
+            source = span.Slice(8, 16);
+            destination = span.Slice(24, 16);
 
             proto = span[6];
             transportOffset = 40;
@@ -1893,35 +1987,38 @@ public sealed class WinDivertInterceptor : IPacketInterceptor
         }
 
         int transportLen = ipEnd - transportOffset;
-        if (proto == 6) // TCP
+        TransportProtocol protocol;
+        int dataOffset;
+        bool closesFlow = false;
+        if (proto == 6 && transportLen >= 20)
         {
-            if (transportLen < 20)
-                return null;
-            ushort srcPort = BinaryPrimitives.ReadUInt16BigEndian(span.Slice(transportOffset, 2));
-            ushort dstPort = BinaryPrimitives.ReadUInt16BigEndian(span.Slice(transportOffset + 2, 2));
-            int dataOffset = (span[transportOffset + 12] >> 4) * 4;
+            protocol = TransportProtocol.Tcp;
+            dataOffset = (span[transportOffset + 12] >> 4) * 4;
             if (dataOffset < 20 || dataOffset > transportLen)
                 return null;
             // The flags are the TCP header's 14th byte: FIN is 0x01, RST 0x04.
-            bool closesFlow = (span[transportOffset + 13] & 0x05) != 0;
-            int payloadLength = transportLen - dataOffset;
-            var payloadData = packet.Slice(transportOffset + dataOffset, payloadLength);
-            return (new FlowKey(TransportProtocol.Tcp, srcAddr, srcPort, dstAddr, dstPort), payloadLength, payloadData, closesFlow);
+            closesFlow = (span[transportOffset + 13] & 0x05) != 0;
         }
-
-        if (proto == 17) // UDP
+        else if (proto == 17 && transportLen >= 8)
         {
-            if (transportLen < 8)
-                return null;
-            ushort srcPort = BinaryPrimitives.ReadUInt16BigEndian(span.Slice(transportOffset, 2));
-            ushort dstPort = BinaryPrimitives.ReadUInt16BigEndian(span.Slice(transportOffset + 2, 2));
+            protocol = TransportProtocol.Udp;
+            dataOffset = 8;
             int udpLen = BinaryPrimitives.ReadUInt16BigEndian(span.Slice(transportOffset + 4, 2));
-            int payloadLength = udpLen >= 8 && udpLen <= transportLen ? udpLen - 8 : transportLen - 8;
-            var payloadData = packet.Slice(transportOffset + 8, payloadLength);
-            return (new FlowKey(TransportProtocol.Udp, srcAddr, srcPort, dstAddr, dstPort), payloadLength, payloadData, false);
+            if (udpLen >= 8 && udpLen <= transportLen)
+                transportLen = udpLen;
+        }
+        else
+        {
+            return null;
         }
 
-        return null;
+        var srcAddr = addresses?.Get(source, source: true) ?? new IPAddress(source);
+        var dstAddr = addresses?.Get(destination, source: false) ?? new IPAddress(destination);
+        ushort srcPort = BinaryPrimitives.ReadUInt16BigEndian(span.Slice(transportOffset, 2));
+        ushort dstPort = BinaryPrimitives.ReadUInt16BigEndian(span.Slice(transportOffset + 2, 2));
+        int payloadLength = transportLen - dataOffset;
+        var payloadData = packet.Slice(transportOffset + dataOffset, payloadLength);
+        return (new FlowKey(protocol, srcAddr, srcPort, dstAddr, dstPort), payloadLength, payloadData, closesFlow);
     }
 
     private static string ResolveProcessName(uint processId)

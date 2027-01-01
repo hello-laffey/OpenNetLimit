@@ -24,7 +24,7 @@ public static class ThemeManager
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
-    private static readonly string ThemePath = UiPaths.SettingsFile("theme.txt");
+    private static string ThemePath => UiPaths.SettingsFile("theme.txt");
 
     private static readonly IReadOnlyDictionary<string, string> DarkPalette = new Dictionary<string, string>
     {

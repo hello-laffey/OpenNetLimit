@@ -3,7 +3,6 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.Net.Http;
 using System.Runtime.CompilerServices;
 using System.Security.Principal;
 using System.Text.Json;
@@ -18,14 +17,18 @@ using OpenNetLimit.Core;
 using OpenNetLimit.Core.Diagnostics;
 using OpenNetLimit.Core.IPC;
 using OpenNetLimit.Core.Models;
-using OpenNetLimit.Core.Updates;
+using OpenNetLimit.Core.Security;
 using OpenNetLimit.UI.Services;
 
 namespace OpenNetLimit.UI.ViewModels;
 
-public class MainViewModel : INotifyPropertyChanged, IDisposable
+public partial class MainViewModel : INotifyPropertyChanged, IDisposable
 {
     private readonly PipeClient _client = new();
+    private PortableEngine? _portable;
+    private readonly bool _minimizedAtStartup;
+    private bool _launchOnFirstFailure;
+    private bool _disposed;
     private readonly DispatcherTimer _pollTimer;
     private readonly DispatcherTimer _reconnectTimer;
     private readonly HashSet<Guid> _seenAlertIds = [];
@@ -151,12 +154,13 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
 
     private void UpdateServiceConnected()
     {
-        var connected = MarketingCapture.IsEnabled || _engineStatus is not null
+        var connected = _engineStatus is not null
             || _statusTracker.Current.State == ConnectionState.Connected;
         if (connected == _isServiceConnected)
             return;
         _isServiceConnected = connected;
         OnPropertyChanged(nameof(IsServiceConnected));
+        NotifyMonitoringActions();
         OnMetricHintsChanged();
         OnPcLimitChanged();
         OnEditAccessChanged();
@@ -256,7 +260,7 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
 
     /// <summary>The service is installed and stopped, so the strip offers to start it.</summary>
     public bool OffersServiceStart => _statusTracker.Current.CanStart;
-    public bool CanStartService => OffersServiceStart && !_startingService;
+    public bool CanStartService => OffersServiceStart && !EngineBusy;
     private bool _startingService;
 
     internal Func<ProcessStartInfo, Task<int?>> RunElevated { get; set; } = ServiceStart.RunAsync;
@@ -271,37 +275,40 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
     /// Starts the service as administrator and says how it went: that it answers, or why Windows
     /// didn't start it, in Windows' own words. The usual reconnecting finds the service.
     /// </summary>
-    public async Task StartServiceAsync()
+    public async Task<bool> StartServiceAsync(bool automatic = false)
     {
-        if (!CanStartService)
-            return;
+        if (!CanStartService || _disposed)
+            return false;
         _startingService = true;
-        OnPropertyChanged(nameof(CanStartService));
+        NotifyMonitoringActions();
         var starting = new Notice(LocalizationManager.Text("ServiceStart_Working"), Stays: true);
         Notice.Show(starting);
         try
         {
             // A cleanup tool may have set it to start by hand or not at all, and then it wouldn't
             // start, or not with Windows: set it back in the same administrator step.
-            var startType = await ReadServiceStartType();
-            if (await RunElevated(ServiceStart.BuildStartInfo(
-                    setAutomatic: startType is ServiceStartType.Manual or ServiceStartType.Disabled)) is not { } exitCode)
+            if (await RunElevated(ServiceStart.BuildStartInfo(setAutomatic: !automatic && RequiresServiceEnable)) is not { } exitCode)
+            {
                 Notice.Withdraw(starting);
-            else if (exitCode is not (0 or ServiceStart.AlreadyRunning))
-                ShowError(LocalizationManager.Format("ServiceStart_Failed", new Win32Exception(exitCode).Message));
-            else
-                Notice.Show(await WaitForServiceAsync());
+                return false;
+            }
+            if (exitCode is not (0 or ServiceStart.AlreadyRunning))
+                throw new Win32Exception(exitCode);
+            _monitoringStopped = false;
+            var result = await WaitForServiceAsync();
+            Notice.Show(result);
+            return !result.IsError;
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
         {
             ShowError(LocalizationManager.Format("ServiceStart_Failed", ex.Message));
+            return false;
         }
         finally
         {
-            // Whatever happened, the strip reads the start type again next time it finds it stopped.
             _stoppedStartTypeRead = false;
             _startingService = false;
-            OnPropertyChanged(nameof(CanStartService));
+            NotifyMonitoringActions();
         }
     }
 
@@ -345,8 +352,7 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
     private ServiceStartType? _runningStartType;
     private bool _settingStartWithWindows;
 
-    /// <summary>Polls come every second, and a cleanup tool changes the start type rarely.</summary>
-    private const int StartTypePollEvery = 60;
+    private long _nextStartTypeCheck;
 
     /// <summary>
     /// That the running service won't start with Windows, so limits stop after a restart. It shares the
@@ -361,7 +367,7 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
     };
 
     public bool HasStartTypeWarning => StartTypeWarning is not null;
-    public bool CanSetStartWithWindows => HasStartTypeWarning && !_settingStartWithWindows;
+    public bool CanSetStartWithWindows => HasStartTypeWarning && !EngineBusy;
 
     private void OnStartTypeWarningChanged()
     {
@@ -385,7 +391,7 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
         if (!CanSetStartWithWindows)
             return;
         _settingStartWithWindows = true;
-        OnPropertyChanged(nameof(CanSetStartWithWindows));
+        NotifyMonitoringActions();
         try
         {
             if (await RunElevated(ServiceStart.BuildStartWithWindowsInfo()) is not { } exitCode)
@@ -406,7 +412,7 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
         finally
         {
             _settingStartWithWindows = false;
-            OnPropertyChanged(nameof(CanSetStartWithWindows));
+            NotifyMonitoringActions();
         }
     }
 
@@ -426,7 +432,9 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
     /// <summary>The part of the two above that didn't go over the internet, or null from a service that doesn't say.</summary>
     private (long Down, long Up)? _lastLocalSpeeds;
 
-    /// <summary>Takes the speeds a snapshot has. What the chart and the tray icon show stays all of it.</summary>
+    /// <summary>One reading per snapshot, in the same scope as the displayed speeds, even in the tray.</summary>
+    internal event Action<long, long>? SpeedsSampled;
+
     internal void ApplySpeeds(TrafficSnapshot snapshot)
     {
         _lastTotalDownloadBytes = snapshot.TotalDownloadBytesPerSecond;
@@ -435,12 +443,16 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
             ? (_lastTotalDownloadBytes - down, _lastTotalUploadBytes - up)
             : null;
         ShowSpeeds();
+        SpeedsSampled?.Invoke(DownloadRate, UploadRate);
     }
+
+    private long DownloadRate => _lastTotalDownloadBytes - (_lastLocalSpeeds?.Down ?? 0);
+    private long UploadRate => _lastTotalUploadBytes - (_lastLocalSpeeds?.Up ?? 0);
 
     private void ShowSpeeds()
     {
-        TotalDownload = ProcessViewModel.FormatBytes(_lastTotalDownloadBytes - (_lastLocalSpeeds?.Down ?? 0));
-        TotalUpload = ProcessViewModel.FormatBytes(_lastTotalUploadBytes - (_lastLocalSpeeds?.Up ?? 0));
+        TotalDownload = ProcessViewModel.FormatBytes(DownloadRate);
+        TotalUpload = ProcessViewModel.FormatBytes(UploadRate);
         OnMetricHintsChanged();
     }
 
@@ -537,13 +549,17 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
     private string? ChangesRefused => _changesRefused;
     private string? _changesRefused;
 
-    private string? EditHint => LimitMenu.EditHint(IsAdmin, ChangesRefused)
+    public bool MonitorOnly => _engineStatus?.MonitorOnly == true;
+    private string? EditHint => MonitorOnly ? LocalizationManager.Text("Mode_MonitorHint") : ServiceEditHint;
+    private string? ServiceEditHint => LimitMenu.EditHint(IsAdmin, ChangesRefused)
         ?? (IsServiceConnected ? null : LocalizationManager.Text("Edit_NotConnected"));
 
     private void UpdateRulesAccess()
     {
         RulesViewModel.CanEdit = EditHint is null;
         RulesViewModel.EditHint = EditHint;
+        RulesViewModel.AlertEditHint = ServiceEditHint;
+        RulesViewModel.CanEditAlerts = ServiceEditHint is null;
         RulesViewModel.CanElevate = CanElevate;
         RulesViewModel.ChangesRefused = ChangesRefused;
     }
@@ -555,6 +571,8 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
         UpdateRulesAccess();
         OnPropertyChanged(nameof(CanEditPcLimit));
         OnPropertyChanged(nameof(PcLimitButtonHint));
+        OnPropertyChanged(nameof(CanResetHistory));
+        OnPropertyChanged(nameof(ResetHistoryHint));
         OnProfilesAccessChanged();
     }
 
@@ -588,8 +606,6 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
         : [];
 
     public bool CanEditLimits => LimitMenuHint is null;
-    public bool CanStartPowerWatch => IsServiceConnected && Selection.Count == 1;
-    public string? PowerWatchMenuHint => CanStartPowerWatch ? null : LocalizationManager.Text("PowerWatch_MenuDisabledHint");
 
     /// <summary>
     /// Tooltip on the limit menu items saying why they're unavailable, or null when they work.
@@ -616,8 +632,6 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(SelectionIsPinned));
         OnPropertyChanged(nameof(CanEditLimits));
         OnPropertyChanged(nameof(LimitMenuHint));
-        OnPropertyChanged(nameof(CanStartPowerWatch));
-        OnPropertyChanged(nameof(PowerWatchMenuHint));
     }
 
     private readonly PcLimitCard _pcLimitCard = new();
@@ -856,7 +870,7 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
-    public bool CanManageProfiles => EditHint is null && (_client.State == ConnectionState.Connected || MarketingCapture.IsEnabled) && !_profileCommandRunning;
+    public bool CanManageProfiles => EditHint is null && _client.State == ConnectionState.Connected && !_profileCommandRunning;
     public bool CanDeleteActiveProfile => CanManageProfiles && !ProfilesState.IsDefaultName(ActiveProfile);
     public string? ProfileHint => EditHint;
     public string ProfileAddHint => ProfileHint ?? LocalizationManager.Text("Profile_AddHint");
@@ -1111,94 +1125,14 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
     /// <summary>Which network counts as metered because the user said so. Null when none does.</summary>
     public string? MeteredReason => CurrentNetwork?.MeteredByUser is { } name ? LocalizationManager.Format("Status_MeteredByUser", name) : null;
     public bool HasMeteredReason => MeteredReason is not null;
-    public bool CanControlEngine => IsAdmin && (_client.State == ConnectionState.Connected || MarketingCapture.IsEnabled) && !_engineCommandRunning;
-    public string PauseResumeDisplay => LocalizationManager.Text(IsPaused ? "Action_Resume" : "Action_Pause");
-    public string PauseResumeTooltip => IsAdmin
+    public bool CanControlEngine => !MonitorOnly && IsAdmin && _client.State == ConnectionState.Connected && !EngineBusy;
+    public string PauseResumeDisplay => LocalizationManager.Text(MonitorOnly ? "Mode_MonitorOnly" : IsPaused ? "Action_Resume" : "Action_Pause");
+    public string PauseResumeTooltip => MonitorOnly ? LocalizationManager.Text("Mode_MonitorHint") : IsAdmin
         ? LocalizationManager.Text(IsPaused ? "Pause_ResumeHint" : "Pause_PauseHint")
         : LocalizationManager.Text("Menu_AdminRequired");
 
     public event Action? EngineStateChanged;
     public event Action<TrayNotice>? TrayNoticeRaised;
-    public event Action<PowerWatchAction, string, TimeSpan>? PowerWatchRestoreRequested;
-
-    private readonly TransferPowerWatch _powerWatch = new(maxGap: TransferPowerWatch.MaxCheckGap);
-    internal Action<PowerWatchAction> ExecutePowerAction { get; set; } = TransferPowerWatch.ExecuteSystemPowerAction;
-    internal bool IsEditingPowerWatch { get; set; }
-
-    public TransferPowerWatchConfig? PowerWatchConfig => _powerWatch.Config;
-    public bool HasPowerWatch => _powerWatch.IsActive;
-    public bool IsPowerWatchFinalWarning => _powerWatch.IsFinalWarning;
-    public string PowerWatchBannerText => _powerWatch.FormatBannerText();
-
-    public void StartPowerWatch(TransferPowerWatchConfig config)
-    {
-        _powerWatch.Start(config);
-        NotifyPowerWatchChanged();
-    }
-
-    public void UpdatePowerWatch(TransferPowerWatchConfig config)
-    {
-        _powerWatch.Update(config);
-        NotifyPowerWatchChanged();
-    }
-
-    /// <summary>What a copy of the app started as administrator needs to carry the watch on, or null when there's none.</summary>
-    internal PowerWatchHandOver? PowerWatchToHandOver =>
-        _powerWatch is { IsActive: true, Config: { } config }
-            ? new PowerWatchHandOver(config, _powerWatch.Phase != PowerWatchPhase.WaitingForTraffic)
-            : null;
-
-    internal void TakeOverPowerWatch(PowerWatchHandOver watch)
-    {
-        _powerWatch.TakeOver(watch.Config, watch.Armed);
-        NotifyPowerWatchChanged();
-    }
-
-    public void CancelPowerWatch()
-    {
-        _powerWatch.Cancel();
-        NotifyPowerWatchChanged();
-    }
-
-    internal void TickPowerWatch(IReadOnlyList<ProcessTrafficInfo> processes)
-    {
-        if (!_powerWatch.IsActive || IsEditingPowerWatch)
-            return;
-
-        // A paused or stopped engine counts nothing, so every transfer looks finished.
-        if (_engineStatus is { Paused: true } or { Running: false })
-        {
-            _powerWatch.OnServiceDisconnected();
-            NotifyPowerWatchChanged();
-            return;
-        }
-
-        var result = _powerWatch.Tick(processes);
-        NotifyPowerWatchChanged();
-
-        if (result.ShouldRestoreFromTray && _powerWatch.Config is { } cfg)
-        {
-            PowerWatchRestoreRequested?.Invoke(result.Action, cfg.ProcessName, _powerWatch.Remaining);
-        }
-        else if (result.ShouldExecuteAction)
-        {
-            try
-            {
-                ExecutePowerAction(result.Action);
-            }
-            catch (Exception ex)
-            {
-                TrayNoticeRaised?.Invoke(new TrayNotice("PowerWatch_FailedTitle", ex.Message, IsWarning: true));
-            }
-        }
-    }
-
-    private void NotifyPowerWatchChanged()
-    {
-        OnPropertyChanged(nameof(HasPowerWatch));
-        OnPropertyChanged(nameof(IsPowerWatchFinalWarning));
-        OnPropertyChanged(nameof(PowerWatchBannerText));
-    }
 
     public Task PauseAsync(bool stayPaused) =>
         RunEngineCommandAsync(EnginePause.PauseCommand(stayPaused),
@@ -1217,7 +1151,7 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
             return;
 
         _engineCommandRunning = true;
-        OnPropertyChanged(nameof(CanControlEngine));
+        NotifyMonitoringActions();
         try
         {
             var reply = await _client.SendCommandAsync(command);
@@ -1235,7 +1169,7 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
         finally
         {
             _engineCommandRunning = false;
-            OnPropertyChanged(nameof(CanControlEngine));
+            NotifyMonitoringActions();
         }
     }
 
@@ -1243,6 +1177,8 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
     {
         var previous = _engineStatus;
         _engineStatus = status;
+        if (previous?.Portable != status?.Portable)
+            NotifyMonitoringActions();
         RulesViewModel.Network = status?.Network;
         RulesViewModel.IsEnginePaused = IsPaused;
         // What couldn't be saved has been since, from here or from onl.
@@ -1256,7 +1192,13 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
         if (status is not null && _tray.EngineReported(status, announceUnload) is { } stopped)
             TrayNoticeRaised?.Invoke(stopped);
         UpdateTrayTooltip();
-        if (previous?.Paused != status?.Paused || previous?.StayPaused != status?.StayPaused)
+        if (previous?.MonitorOnly != status?.MonitorOnly)
+        {
+            ConnectionLogViewModel.MonitorOnly = MonitorOnly;
+            OnPropertyChanged(nameof(MonitorOnly));
+            OnEditAccessChanged();
+        }
+        if (previous?.Paused != status?.Paused || previous?.StayPaused != status?.StayPaused || previous?.MonitorOnly != status?.MonitorOnly)
         {
             OnPropertyChanged(nameof(IsPaused));
             OnPropertyChanged(nameof(StayPaused));
@@ -1318,38 +1260,58 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
         set => SetField(ref _permissionDisplay, value);
     }
 
-    private static readonly HttpClient UpdateHttp = new() { Timeout = TimeSpan.FromSeconds(15) };
-    private readonly UpdateChecker? _updates;
-    private readonly DispatcherTimer? _updateTimer;
-    private readonly CancellationTokenSource _updateCts = new();
-    private UpdateInfo? _availableUpdate;
-
-    /// <summary>Whether Settings can turn the check for new versions on or off. Policy can decide it instead.</summary>
-    public bool CanToggleUpdates => _updates is { DisabledByPolicy: false };
-
-    /// <summary>Whether the app checks for new versions.</summary>
-    public bool UpdatesEnabled => _updates?.Enabled == true;
-
-    public bool IsUpdateAvailable => _availableUpdate is not null;
-
-    public string UpdateAvailableDisplay => _availableUpdate is { } update
-        ? LocalizationManager.Format("Update_Available", update.Version.ToString(3))
-        : string.Empty;
-
-    private static readonly Version AppVersion = typeof(MainViewModel).Assembly.GetName().Version ?? new Version(0, 0, 0);
-
-    /// <summary>How much of the update is downloaded, in percent, or null when none is being installed.</summary>
-    private int? _updateDownloaded;
-    public bool CanInstallUpdate => _updateDownloaded is null;
-
-    public string UpdateInstallDisplay => _updateDownloaded is { } percent
-        ? LocalizationManager.Format("Update_Downloading", percent)
-        : LocalizationManager.Text("Update_Install");
-
     public HistoryViewModel HistoryViewModel { get; }
+
+    private bool _resettingHistory;
+    public bool CanResetHistory => !_resettingHistory && ServiceEditHint is null;
+    public string ResetHistoryHint => ServiceEditHint ?? LocalizationManager.Text("History_ResetHint");
+
+    internal async Task ResetHistoryAsync()
+    {
+        if (!CanResetHistory)
+            return;
+        _resettingHistory = true;
+        OnPropertyChanged(nameof(CanResetHistory));
+        try
+        {
+            var reply = await _client.SendCommandAsync("STATS_RESET CONFIRM");
+            if (RulesViewModel.WriteErrorOf(reply) is { } error)
+            {
+                ShowError(error);
+                return;
+            }
+            HistoryViewModel.Clear();
+            Notice.Show(new Notice(LocalizationManager.Text("History_ResetDone")));
+            await HistoryViewModel.LoadDataAsync();
+        }
+        finally
+        {
+            _resettingHistory = false;
+            OnPropertyChanged(nameof(CanResetHistory));
+        }
+    }
+
     public ConnectionLogViewModel ConnectionLogViewModel { get; }
     public bool IsConnectionLogActive { get; set; }
     public bool IsRulesTabActive { get; set; }
+    private bool _windowVisible;
+    private bool _realtimeActive;
+    internal bool SpeedWindowVisible { get; set; }
+    internal bool ChartVisible { get; set; }
+
+    internal void SetWindowActivity(bool visible, bool realtime)
+    {
+        bool restored = visible && !_windowVisible;
+        bool showRows = visible && realtime;
+        // A tray sample every five seconds cannot be plotted as a continuous one-second series.
+        if (_windowVisible && !visible) Chart.Reset();
+        _windowVisible = visible;
+        if (showRows && !_realtimeActive && !restored && IsServiceConnected)
+            UpdateProcessList(_lastProcesses, _pollsStarted);
+        _realtimeActive = showRows;
+        if (restored && _pollTimer.IsEnabled)
+            _ = PollServiceAsync();
+    }
 
     // Forwarded AskMode properties/events so existing XAML bindings and code-behind stay unchanged.
     public bool AskModeEnabled => AskMode.AskModeEnabled;
@@ -1377,8 +1339,15 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
 
     public Task<string?> AnswerAskAsync(AskAnswer answer) => AskMode.AnswerAskAsync(answer);
 
-    public MainViewModel()
+    public MainViewModel() : this(false, false) { }
+
+    internal MainViewModel(bool launchEngine, bool minimized, Func<ServiceInstallState>? detectInstallation = null,
+        bool connect = true)
     {
+        DetectInstallation = detectInstallation ?? ServiceStatusTracker.DetectInstallState;
+        _install = DetectInstallation();
+        _launchOnFirstFailure = launchEngine;
+        _minimizedAtStartup = minimized;
         ProcessesView = CollectionViewSource.GetDefaultView(Processes);
         // Each row keeps what the view last decided for it, so a poll can tell whether that changed.
         ProcessesView.Filter = item =>
@@ -1417,117 +1386,31 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
         TextScale.Changed += Chart.ApplyTheme;
         LocalizationManager.CultureChanged += OnCultureChanged;
         DisplayUnits.UnitChanged += OnDisplayUnitChanged;
-        Chart.ApplyTheme();
         DetectAdmin();
-        if (!MarketingCapture.IsEnabled)
-        {
-            var saved = UiPreferences.Load();
-            _pinnedApps.UnionWith(saved.PinnedApps ?? []);
-            if (saved.AppSortColumn is { } column)
-                _order.SortBy(column, saved.AppSortDirection);
-
-            _updates = new UpdateChecker(UpdateHttp, UiPaths.SettingsFile("update-check.json"), UpdateChecker.PolicyDisablesChecks);
-            if (!_updates.DisabledByPolicy)
-            {
-                _updateTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(6) };
-                _updateTimer.Tick += async (_, _) => await CheckForUpdateAsync();
-                _updateTimer.Start();
-            }
-        }
+        var saved = UiPreferences.Load();
+        _pinnedApps.UnionWith(saved.PinnedApps ?? []);
+        if (saved.AppSortColumn is { } column)
+            _order.SortBy(column, saved.AppSortDirection);
 
         RefreshLocalizedStrings();
-        if (MarketingCapture.IsEnabled)
-        {
-            ApplyMarketingFixture();
-        }
-        else
-        {
+        if (connect)
             _ = TryConnectAsync();
-            _ = CheckForUpdateAsync();
-        }
     }
 
     private void OnAskModePropertyChanged(object? sender, PropertyChangedEventArgs e) =>
         OnPropertyChanged(e.PropertyName);
 
-    private async Task CheckForUpdateAsync()
-    {
-        if (_updates is null) return;
-        try
-        {
-            if (CanInstallUpdate)
-                UpdateInstaller.RemoveDownloads();
-            SetAvailableUpdate(await _updates.CheckAsync(AppVersion, _updateCts.Token));
-        }
-        catch (OperationCanceledException)
-        {
-        }
-    }
-
-    private void SetAvailableUpdate(UpdateInfo? update)
-    {
-        if (Equals(_availableUpdate, update)) return;
-        _availableUpdate = update;
-        OnPropertyChanged(nameof(IsUpdateAvailable));
-        OnPropertyChanged(nameof(UpdateAvailableDisplay));
-    }
-
-    public void SetUpdatesEnabled(bool enable)
-    {
-        if (_updates is not { DisabledByPolicy: false } || _updates.Enabled == enable) return;
-        _updates.SetEnabled(enable);
-        OnPropertyChanged(nameof(UpdatesEnabled));
-        if (enable)
-            _ = CheckForUpdateAsync();
-        else
-            SetAvailableUpdate(null);
-    }
-
-    /// <summary>Downloads the setup of the latest release, checks it and starts it. Only the Update button calls this.</summary>
-    public async Task InstallUpdateAsync()
-    {
-        if (!CanInstallUpdate || _updates is null)
-            return;
-        SetUpdateDownloaded(0);
-        Notice.Show(new Notice(LocalizationManager.Text("Update_Working"), Stays: true));
-        try
-        {
-            using var installer = new UpdateInstaller(_updates.DisabledByPolicy);
-            var install = new UpdateInstall(installer, setup => Process.Start(setup)?.Dispose());
-            // A report can arrive after the outcome.
-            var progress = new Progress<int>(percent => SetUpdateDownloaded(CanInstallUpdate ? null : percent));
-            Notice.Show(await install.RunAsync(AppVersion, progress, _updateCts.Token));
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        finally
-        {
-            SetUpdateDownloaded(null);
-        }
-    }
-
-    private void SetUpdateDownloaded(int? percent)
-    {
-        _updateDownloaded = percent;
-        OnPropertyChanged(nameof(CanInstallUpdate));
-        OnPropertyChanged(nameof(UpdateInstallDisplay));
-    }
-
-    public void OpenReleasePage() => OpenPage(UpdateChecker.ReleasesPage);
-
     /// <summary>What to do before Windows blocks the driver.</summary>
-    public void OpenDriverGuide() => OpenPage(DriverBlockEvents.PlannedBlockGuide);
-
-    private void OpenPage(string address)
+    public void OpenDriverGuide()
     {
+        var address = DriverBlockEvents.PlannedBlockGuide;
         try
         {
-            Process.Start(new ProcessStartInfo(address) { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo(address) { UseShellExecute = true })?.Dispose();
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
         {
-            ShowError(LocalizationManager.Format("Update_OpenFailed", address, ex.Message));
+            ShowError(LocalizationManager.Format("DriverWarning_OpenFailed", address, ex.Message));
         }
     }
 
@@ -1575,40 +1458,32 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
-    private static void ShowInExplorer(string path) =>
-        Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true })?.Dispose();
-
-    private void ApplyMarketingFixture()
+    internal async Task OpenFileLocationAsync(string path)
     {
-        DisplayUnits.SetUseBitsPerSecond(false);
-        IsAdmin = true;
-        PermissionDisplay = LocalizationManager.Text("Mode_Administrator");
-        ApplySpeeds(new TrafficSnapshot
+        try
         {
-            TotalDownloadBytesPerSecond = (long)(18.6 * 1024 * 1024),
-            TotalUploadBytesPerSecond = (long)(2.4 * 1024 * 1024),
-            InternetDownloadBytesPerSecond = (long)(18.6 * 1024 * 1024),
-            InternetUploadBytesPerSecond = (long)(2.4 * 1024 * 1024)
-        });
-        ActiveAppCount = 5;
-        ActiveRuleCount = 3;
-        OnPcLimitChanged(_pcLimitCard.Report(MarketingFixtures.PcLimitFixture));
-        RecentAlertCount = 1;
-        _statusTracker.StatusReceived(new DiagnosticInfo { Running = true });
-        ApplyEngineStatus(new DiagnosticInfo { Running = true }, announceUnload: false);
+            // A history entry can outlive the executable or a directory link on its path.
+            var status = await Task.Run(() =>
+            {
+                if (LocalDrivePathValidator.TryResolveLocalFile(path, out var file, out var result, out _))
+                    ShowInExplorer(file);
+                return result;
+            });
+            if (status != LocalPathValidationStatus.Ok)
+                ShowError(LocalizationManager.Format("Diagnose_CantShow", LocalizationManager.Text(
+                    status == LocalPathValidationStatus.NotFound ? "History_FileMissing" : "History_FileUnavailable")));
+        }
+        catch (Exception ex) when (ex is Win32Exception or IOException or UnauthorizedAccessException or ArgumentException
+            or InvalidOperationException or NotSupportedException or System.Security.SecurityException)
+        {
+            ShowError(LocalizationManager.Format("Diagnose_CantShow", ex.Message));
+        }
+    }
 
-        MarketingFixtures.PopulateMainView(Chart, Processes);
-        _order.Apply(Processes);
-        NotifyProcessEmptyState();
-        Profiles.Clear();
-        Profiles.Add(ProfilesState.DefaultProfileName);
-        Profiles.Add("Gaming");
-        Profiles.Add("Work");
-        ActiveProfile = ProfilesState.DefaultProfileName;
-        ShowProfileChoices();
-        HistoryViewModel.ApplyMarketingFixture();
-        ConnectionLogViewModel.ApplyMarketingFixture();
-        RulesViewModel.ApplyMarketingFixture();
+    private static void ShowInExplorer(string path)
+    {
+        var explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        Process.Start(new ProcessStartInfo(explorer, $"/select,\"{path}\"") { UseShellExecute = false })?.Dispose();
     }
 
     private void DetectAdmin()
@@ -1623,52 +1498,91 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
 
     private async Task TryConnectAsync()
     {
+        if (_connecting || _changingEngine || _disposed) return;
+        _connecting = true;
+        // Only the first attempt can launch a process. Reconnects after Stop just listen.
+        var launch = _launchOnFirstFailure;
+        _launchOnFirstFailure = false;
         _statusTracker.ConnectStarting();
         var connected = await _client.ConnectAsync();
+        _connecting = false;
+        if (_disposed || _changingEngine) return;
+        _install = DetectInstallation();
 
         if (connected)
         {
+            _monitoringStopped = false;
+            _portableFailure = null;
             OnPcLimitChanged(_pcLimitCard.Reconnected());
             Notice.DismissError();
             _stoppedStartTypeRead = false;
             _reconnectTimer.Stop();
+            _nextMaintenance = _nextStartTypeCheck = 0;
             _pollTimer.Start();
             await PollServiceAsync();
-            ReadStartTypeWhileConnected();
             if (IsServiceConnected)
                 ServiceConnected?.Invoke();
         }
         else
         {
             _pollTimer.Stop();
-            if (!_reconnectTimer.IsEnabled)
-                _reconnectTimer.Start();
-
-            var install = ServiceStatusTracker.DetectInstallState();
-            if (install == ServiceInstallState.Installed && _client.Impostor is null && !_stoppedStartTypeRead)
+            if (_install == ServiceInstallState.Installed && _client.Impostor is null && !_stoppedStartTypeRead)
             {
                 _stoppedStartTypeRead = true;
                 _stoppedStartType = await ReadServiceStartType();
             }
-            _statusTracker.ConnectFailed(install, _client.LastError, _client.Impostor, _stoppedStartType);
+            if (_disposed || _changingEngine) return;
+            var canLaunch = launch && _client.State == ConnectionState.Disconnected;
+            if (canLaunch && _install == ServiceInstallState.NotInstalled && File.Exists(PortableEngine.Executable))
+            {
+                if (LaunchPortable() && _portable is not null)
+                {
+                    await TryConnectAsync();
+                    return;
+                }
+            }
+
+            ShowDisconnectedState();
+            if (!_reconnectTimer.IsEnabled)
+                _reconnectTimer.Start();
+            if (canLaunch && _install == ServiceInstallState.Installed)
+                await StartInstalledIfStoppedAsync(_stoppedStartType);
         }
+    }
+
+    internal async Task StartInstalledIfStoppedAsync(ServiceStartType? startType)
+    {
+        if (startType is ServiceStartType.Automatic or ServiceStartType.Manual
+            && await ReadServiceStopCode() is not null && !IsServiceConnected)
+            await StartServiceAsync(automatic: true);
     }
 
     private long _pollsStarted;
     private bool _polling;
 
-    /// <summary>Data caps are read on the first poll and every fifth after: they fill over minutes, not seconds.</summary>
-    private const int QuotaPollEvery = 5;
+    // Keep ASK on its one-second cadence even if a different client enables it.
+    // Tray speeds, alerts, caps and profiles only need one round trip group every five seconds.
+    private long _nextMaintenance;
 
     private async Task PollServiceAsync()
     {
-        if (_polling)
+        if (_polling || _disposed || _monitoringStopped)
             return;
         _polling = true;
         try
         {
             long poll = ++_pollsStarted;
+            long now = Environment.TickCount64;
+            bool maintenance = now >= _nextMaintenance;
+            if (!_windowVisible && !maintenance)
+            {
+                if (SpeedWindowVisible && !await ReadSnapshotAsync(poll, ratesOnly: true)) return;
+                await ReadAskAsync();
+                return;
+            }
+
             var statusJson = await _client.SendCommandAsync("STATUS");
+            if (_monitoringStopped || _disposed) return;
             if (statusJson is null)
             {
                 OnDisconnected();
@@ -1683,47 +1597,31 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
                 HistorySettings.WithdrawUndoIfLate(DateTime.UtcNow);
                 ActiveRuleCount = diagnostics.ActiveRules;
             }
-            if (poll % StartTypePollEvery == 0)
+            if (now >= _nextStartTypeCheck)
+            {
+                _nextStartTypeCheck = now + 60_000;
                 ReadStartTypeWhileConnected();
-
-            var snapshotJson = await _client.SendCommandAsync("SNAPSHOT");
-            if (snapshotJson is null)
-            {
-                OnDisconnected();
-                return;
             }
 
-            try
-            {
-                var snapshot = JsonSerializer.Deserialize<TrafficSnapshot>(snapshotJson, JsonOptions);
-                if (snapshot is null) return;
-
-                ApplySpeeds(snapshot);
-                Chart.AddSample(snapshot.TotalDownloadBytesPerSecond, snapshot.TotalUploadBytesPerSecond);
-
-                UpdateProcessList(snapshot.Processes, poll);
-                TickPowerWatch(snapshot.Processes);
-            }
-            catch
-            {
-                // Malformed response — ignore this tick
-            }
-
+            if (!await ReadSnapshotAsync(poll, ratesOnly: !_realtimeActive && !maintenance)) return;
             OnPcLimitChanged(_pcLimitCard.ReportReply(await _client.SendCommandAsync("PC_LIMIT")));
             UpdateTrayTooltip();
-            if (poll % QuotaPollEvery == 1)
+            if (maintenance)
             {
+                _nextMaintenance = now + 5_000;
                 await PollQuotasAsync();
                 if (IsRulesTabActive)
                     await RulesViewModel.PollPublishersAsync();
             }
-            if (poll % QuotaPollEvery == 1
+            if (maintenance
                 || (diagnostics is not null && (!string.Equals(diagnostics.ActiveProfile, ActiveProfile, StringComparison.OrdinalIgnoreCase)
                     || diagnostics.ProfileChoice != _profilesSnapshot.Choice)))
                 ApplyProfilesReply(await _client.SendCommandAsync("PROFILES"));
-            RulesViewModel.ShowRulesThatRanOut();
-            await PollConnectionsAsync();
-            AskMode.ApplyStatusReply(await _client.SendCommandAsync("ASK"));
+            if (IsRulesTabActive)
+                RulesViewModel.ShowRulesThatRanOut();
+            if (_realtimeActive)
+                await PollConnectionsAsync();
+            if (!await ReadAskAsync()) return;
             await PollAlertEventsAsync();
             if (IsConnectionLogActive)
                 await ConnectionLogViewModel.LoadAsync();
@@ -1732,6 +1630,50 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
         {
             _polling = false;
         }
+    }
+
+    private async Task<bool> ReadAskAsync()
+    {
+        var reply = await _client.SendCommandAsync("ASK");
+        if (_disposed || _monitoringStopped) return false;
+        if (reply is null)
+        {
+            OnDisconnected();
+            return false;
+        }
+        AskMode.ApplyStatusReply(reply);
+        return true;
+    }
+
+    private async Task<bool> ReadSnapshotAsync(long poll, bool ratesOnly)
+    {
+        // An older service ignores the payload and sends all rows. Never replace the last full
+        // list with a rates-only reply, even if the user changed tabs during the request.
+        var json = await _client.SendCommandAsync(ratesOnly ? "SNAPSHOT rates" : "SNAPSHOT");
+        if (_monitoringStopped || _disposed) return false;
+        if (json is null)
+        {
+            OnDisconnected();
+            return false;
+        }
+        TrafficSnapshot? snapshot;
+        try { snapshot = JsonSerializer.Deserialize<TrafficSnapshot>(json, JsonOptions); }
+        catch (JsonException) { return true; }
+        if (snapshot?.Processes is not null)
+            ApplySnapshot(snapshot, poll, ratesOnly);
+        return true;
+    }
+
+    internal void ApplySnapshot(TrafficSnapshot snapshot, long poll, bool ratesOnly = false)
+    {
+        ApplySpeeds(snapshot);
+        if (_windowVisible)
+            Chart.Record(snapshot.TotalDownloadBytesPerSecond, snapshot.TotalUploadBytesPerSecond, _realtimeActive && ChartVisible);
+        if (ratesOnly) return;
+        if (_realtimeActive)
+            UpdateProcessList(snapshot.Processes, poll);
+        else
+            _lastProcesses = snapshot.Processes;
     }
 
     private async Task PollAlertEventsAsync()
@@ -1939,6 +1881,7 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
             List<OpenConnection>? open = [];
             foreach (var processId in row.ProcessIds)
             {
+                if (!_realtimeActive || _disposed) return;
                 List<OpenConnection>? some = null;
                 var reply = await _client.SendCommandAsync($"CONNECTIONS {processId}");
                 if (reply is not null && RulesViewModel.ErrorOf(reply) is null)
@@ -2216,10 +2159,7 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(PauseResumeTooltip));
         OnPropertyChanged(nameof(DownloadSpeedName));
         OnPropertyChanged(nameof(UploadSpeedName));
-        OnPropertyChanged(nameof(UpdateAvailableDisplay));
-        OnPropertyChanged(nameof(UpdateInstallDisplay));
         OnProfilesAccessChanged();
-        NotifyPowerWatchChanged();
         PriorityChoice.Relocalize();
         foreach (var row in Processes)
             row.Relocalize();
@@ -2235,7 +2175,6 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPcLimitChanged();
         UpdateTrayTooltip();
         RulesViewModel.Relocalize();
-        NotifyPowerWatchChanged();
     }
 
     internal void OnDisconnected()
@@ -2245,6 +2184,8 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
         if (!_makingDiagnostics)
             Notice.Clear();
         Processes.Clear();
+        _lastProcesses = [];
+        Chart.Reset();
         ActiveAppCount = 0;
         ActiveRuleCount = 0;
         ApplySpeeds(new TrafficSnapshot());
@@ -2255,8 +2196,6 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
         ApplyEngineStatus(null, announceUnload: false);
         // What the service was asking about went with it. After reconnecting it says again.
         AskMode.Reset();
-        _powerWatch.OnServiceDisconnected();
-        NotifyPowerWatchChanged();
         _profilesSnapshot = new ProfilesSnapshot();
         OnPcLimitChanged(_pcLimitCard.ReportProfile(null));
         Profiles.Clear();
@@ -2273,7 +2212,7 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
         UpdateServiceConnected();
         OnPropertyChanged(nameof(StatusGlyph));
         OnPropertyChanged(nameof(OffersServiceStart));
-        OnPropertyChanged(nameof(CanStartService));
+        NotifyMonitoringActions();
         StatusText = status.ResolveText();
         StatusDetail = status.ResolveDetail();
         StatusColor = status.Paused
@@ -2286,8 +2225,6 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
                 _ => ThemeManager.GetBrush("MutedTextBrush")
             };
         OnPropertyChanged(nameof(CanControlEngine));
-        OnPropertyChanged(nameof(CanStartPowerWatch));
-        OnPropertyChanged(nameof(PowerWatchMenuHint));
         ConnectionLogViewModel.NotifyConnectionStateChanged();
         HistoryViewModel.OnStateChanged();
         OnProfilesAccessChanged();
@@ -2310,6 +2247,8 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         ThemeManager.ThemeChanged -= OnThemeChanged;
         TextScale.Changed -= Chart.ApplyTheme;
         LocalizationManager.CultureChanged -= OnCultureChanged;
@@ -2318,11 +2257,9 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
         Notice.Clear();
         _pollTimer.Stop();
         _reconnectTimer.Stop();
-        _updateTimer?.Stop();
-        _updateCts.Cancel();
-        _updateCts.Dispose();
         _rowActions.Dispose();
         HistoryViewModel.Dispose();
         _client.Dispose();
+        _portable?.Dispose();
     }
 }

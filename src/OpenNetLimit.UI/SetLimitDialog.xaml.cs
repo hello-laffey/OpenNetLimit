@@ -321,11 +321,6 @@ public partial class SetLimitDialog : Window, INotifyPropertyChanged
         AutomationProperties.SetName(DownloadBox, LocalizationManager.Text(useBits ? "SetLimit_DownloadAutomationBits" : "SetLimit_DownloadAutomation"));
         AutomationProperties.SetName(UploadBox, LocalizationManager.Text(useBits ? "SetLimit_UploadAutomationBits" : "SetLimit_UploadAutomation"));
         EditorChoices.FillDurations(DurationCombo);
-        if (MarketingCapture.IsEnabled)
-        {
-            DownloadBox.Text = "8192";
-            UploadBox.Text = "1024";
-        }
         Loaded += (_, _) =>
         {
             DownloadBox.Focus();

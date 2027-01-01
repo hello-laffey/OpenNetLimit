@@ -1,4 +1,3 @@
-using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using OpenNetLimit.CLI;
@@ -8,10 +7,7 @@ using OpenNetLimit.Engine.Monitoring;
 using OpenNetLimit.Engine.Rules;
 using OpenNetLimit.Service.API;
 using OpenNetLimit.Service.Control;
-using OpenNetLimit.Service.Geo;
 using OpenNetLimit.Service.IPC;
-using OpenNetLimit.Service.Plugins;
-using OpenNetLimit.Service.Security;
 using OpenNetLimit.Service.Storage;
 using OpenNetLimit.UI.Services;
 using OpenNetLimit.UI.ViewModels;
@@ -28,6 +24,7 @@ namespace OpenNetLimit.Tests;
 public sealed class HistoryRetentionTests
 {
     private static readonly DateTime Cleanup = new(2026, 12, 24, 14, 20, 0, DateTimeKind.Utc);
+    private static string CleanupDisplay => $"{Cleanup.ToLocalTime():d} {Cleanup.ToLocalTime():HH':'mm}";
 
     [Theory]
     [InlineData("""{"hourlyDays":30}""", 30, null)]
@@ -213,7 +210,7 @@ public sealed class HistoryRetentionTests
         await editor.SaveAsync(new HistoryRetentionChange { HourlyDays = 30 });
 
         Assert.Equal(30, service.Kept.HourlyDays);
-        Assert.Equal(LocalizationManager.Format("History_RemovesHourly", 30, Cleanup.ToLocalTime().ToString("g")), notices.Text);
+        Assert.Equal(LocalizationManager.Format("History_RemovesHourly", 30, CleanupDisplay), notices.Text);
         Assert.Equal(LocalizationManager.Text("Rules_Undo"), notices.ActionText);
         Assert.False(notices.IsLeaving);
 
@@ -237,7 +234,7 @@ public sealed class HistoryRetentionTests
         await notices.ActAsync();
 
         Assert.Equal(HistoryRetention.Default, service.Kept);
-        Assert.Equal(LocalizationManager.Format("History_RestoredLate", Cleanup.ToLocalTime().ToString("g")), notices.Text);
+        Assert.Equal(LocalizationManager.Format("History_RestoredLate", CleanupDisplay), notices.Text);
     });
 
     [Fact]
@@ -273,7 +270,7 @@ public sealed class HistoryRetentionTests
 
         await editor.SaveAsync(new HistoryRetentionChange { HourlyDays = 60 });
         await editor.SaveAsync(new HistoryRetentionChange { HourlyDays = 30 });
-        Assert.Equal(LocalizationManager.Format("History_RemovesHourly", 30, Cleanup.ToLocalTime().ToString("g")), notices.Text);
+        Assert.Equal(LocalizationManager.Format("History_RemovesHourly", 30, CleanupDisplay), notices.Text);
         await notices.ActAsync();
         Assert.Equal(60, service.Kept.HourlyDays);
     });
@@ -314,16 +311,15 @@ public sealed class HistoryRetentionTests
     private static PipeServer Pipe(ControlPlaneState controlPlane)
     {
         var monitor = new TrafficMonitor();
-        return new PipeServer(monitor, new RuleEngine(), new BandwidthAlertTracker(monitor), controlPlane, new NoVerifier(), new NoGeoIp(),
-            new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance), NullLogger<PipeServer>.Instance);
+        return new PipeServer(monitor, new RuleEngine(), new BandwidthAlertTracker(monitor), controlPlane,
+            LocalMmdbGeoIpResolverTests.Disabled, NullLogger<PipeServer>.Instance);
     }
 
     private static RestApiRouter Rest(ControlPlaneState controlPlane)
     {
         var monitor = new TrafficMonitor();
         return new RestApiRouter(monitor, new RuleEngine(), new BandwidthAlertTracker(monitor), controlPlane,
-            new RestApiOptions { ApiKey = "test-key" }, new NoVerifier(), new NoGeoIp(),
-            new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance));
+            new RestApiOptions { ApiKey = "test-key" }, LocalMmdbGeoIpResolverTests.Disabled);
     }
 
     private static Task<RestApiResponse> Send(RestApiRouter router, string method, string body = "", string? key = "test-key") =>
@@ -346,18 +342,5 @@ public sealed class HistoryRetentionTests
                 return Status(Kept) with { LastCleanupAt = LastCleanup, Previous = before };
             }
         }).ProcessCommandAsync(command.Split(' ')[0], command[command.Split(' ')[0].Length..].Trim(), CancellationToken.None);
-    }
-
-    private sealed class NoVerifier : IProcessVerifier
-    {
-        public Task<ProcessVerificationInfo> VerifyFileAsync(string processPath, CancellationToken ct = default) => throw new NotSupportedException();
-        public IReadOnlyList<ProcessVerificationInfo> GetCachedResults() => [];
-    }
-
-    private sealed class NoGeoIp : IGeoIpResolver
-    {
-        public Task<GeoIpInfo> ResolveAsync(IPAddress ipAddress, CancellationToken ct = default) => throw new NotSupportedException();
-        public GeoIpInfo? GetCached(IPAddress ipAddress) => null;
-        public IReadOnlyList<GeoIpInfo> GetCachedResults() => [];
     }
 }

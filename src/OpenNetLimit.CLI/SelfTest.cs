@@ -261,7 +261,7 @@ internal sealed class LoopbackProbe(TimeSpan warmup, TimeSpan window) : IThrough
 /// </summary>
 /// <param name="sendPipe">Sends one pipe command. Tests replace it; null uses the service's pipe.</param>
 internal sealed class RestSelfTestService(
-    HttpClient client,
+    HttpClient? client,
     string baseUrl,
     bool allowPipeFallback = false,
     Func<string, CancellationToken, Task<(bool Succeeded, string Body)>>? sendPipe = null) : ISelfTestService
@@ -294,6 +294,8 @@ internal sealed class RestSelfTestService(
         }
         if (root.ValueKind != JsonValueKind.Object)
             throw new SelfTestException($"The service's answer to the status check wasn't a status: {reply.Body}");
+        if (root.TryGetProperty("monitorOnly", out var monitorOnly) && monitorOnly.ValueKind == JsonValueKind.True)
+            return "Monitor-only mode does not apply limits.";
         if (root.TryGetProperty("running", out var running) && running.ValueKind == JsonValueKind.True)
             return null;
         return root.TryGetProperty("engineError", out var error) && error.ValueKind == JsonValueKind.String

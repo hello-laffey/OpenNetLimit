@@ -44,8 +44,8 @@ public sealed class AppProcessRow : INotifyPropertyChanged
         _downloadBytesPerSecond = process.CurrentDownloadBytesPerSecond;
         _uploadBytesPerSecond = process.CurrentUploadBytesPerSecond;
         RefreshRateDisplays();
-        ReceivedDisplay = ProcessViewModel.FormatTotalBytes(process.TotalBytesReceived);
-        SentDisplay = ProcessViewModel.FormatTotalBytes(process.TotalBytesSent);
+        ReceivedDisplay = ProcessViewModel.FormatTotalBytes(process.TotalBytesReceived + process.ProxyBytesReceived);
+        SentDisplay = ProcessViewModel.FormatTotalBytes(process.TotalBytesSent + process.ProxyBytesSent);
     }
 
     internal void RefreshRateDisplays()

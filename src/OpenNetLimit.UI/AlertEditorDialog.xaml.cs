@@ -38,6 +38,7 @@ public partial class AlertEditorDialog : Window
         EditorChoices.Select(DirectionCombo, draft.Direction);
         ThresholdBox.Text = draft.ThresholdKbps;
         CooldownBox.Text = draft.CooldownMinutes;
+        DurationBox.Text = draft.SustainedSeconds;
         EnabledCheck.IsChecked = draft.Enabled;
         Loaded += (_, _) => ProgramBox.Focus();
     }
@@ -62,12 +63,14 @@ public partial class AlertEditorDialog : Window
             RateUnit = _rateUnit,
             ThresholdKbps = ThresholdBox.Text,
             CooldownMinutes = CooldownBox.Text,
+            SustainedSeconds = DurationBox.Text,
             Enabled = EnabledCheck.IsChecked == true
         }.Build(_original);
         if (result.ErrorKey is { } key)
         {
             ShowError(LocalizationManager.Text(key),
-                key is "AlertEditor_NeedThreshold" or "AlertEditor_NeedThresholdBits" ? ThresholdBox : CooldownBox);
+                key is "AlertEditor_NeedThreshold" or "AlertEditor_NeedThresholdBits" ? ThresholdBox :
+                key == "AlertEditor_BadDuration" ? DurationBox : CooldownBox);
             return;
         }
 

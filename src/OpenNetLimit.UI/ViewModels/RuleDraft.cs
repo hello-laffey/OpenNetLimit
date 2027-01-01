@@ -547,11 +547,14 @@ public sealed class AlertDraft
     public RateDisplayUnit RateUnit { get; set; } = RateDisplayUnit.BytesPerSecond;
     public string ThresholdKbps { get; set; } = "1024";
     public string CooldownMinutes { get; set; } = "5";
+    public string SustainedSeconds { get; set; } = "0";
     public bool Enabled { get; set; } = true;
 
     public static AlertDraft ForNew(RateDisplayUnit rateUnit) => new()
     {
         RateUnit = rateUnit,
+        Direction = RuleDirection.Upload,
+        SustainedSeconds = "30",
         ThresholdKbps = rateUnit == RateDisplayUnit.BitsPerSecond ? "8000" : "1024"
     };
 
@@ -564,6 +567,7 @@ public sealed class AlertDraft
         RateUnit = rateUnit,
         ThresholdKbps = RuleDraft.Units(alert.ThresholdBytesPerSecond, DisplayUnits.InputUnitBytes(rateUnit)),
         CooldownMinutes = RuleDraft.Units(alert.CooldownSeconds, 60),
+        SustainedSeconds = alert.SustainedSeconds.ToString(CultureInfo.InvariantCulture),
         Enabled = alert.Enabled
     };
 
@@ -572,6 +576,9 @@ public sealed class AlertDraft
         if (!RuleDraft.TrySpeed(ThresholdKbps, RateUnit, original?.ThresholdBytesPerSecond ?? 0, out var threshold) ||
             threshold == 0)
             return new AlertDraftResult(null, RateUnit == RateDisplayUnit.BitsPerSecond ? "AlertEditor_NeedThresholdBits" : "AlertEditor_NeedThreshold");
+        if (!int.TryParse(SustainedSeconds.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var sustained)
+            || sustained > 86400)
+            return new AlertDraftResult(null, "AlertEditor_BadDuration");
         if (!RuleDraft.TryBytes(CooldownMinutes, 60, original?.CooldownSeconds ?? 0, out var cooldown) || cooldown > int.MaxValue)
             return new AlertDraftResult(null, "RuleEditor_BadNumber");
 
@@ -586,6 +593,7 @@ public sealed class AlertDraft
             Direction = Direction,
             ThresholdBytesPerSecond = threshold,
             CooldownSeconds = (int)cooldown,
+            SustainedSeconds = sustained,
             Enabled = Enabled
         }, null);
     }

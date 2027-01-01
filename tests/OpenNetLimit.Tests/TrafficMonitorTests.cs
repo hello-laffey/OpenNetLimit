@@ -35,6 +35,24 @@ public class TrafficMonitorTests
     }
 
     [Fact]
+    public void RatesOnly_SkipsProcessDetailsWithoutChangingInternetOrTunnelAccounting()
+    {
+        using var monitor = new TrafficMonitor(TimeSpan.FromSeconds(1), null, sampleOnTimer: false);
+        monitor.RecordBytes(1, "curl", 5000, isUpload: false);
+        monitor.RecordBytes(1, "curl", 3000, isUpload: true, repeated: true);
+        monitor.RecordBytes(2, "vpn", 3500, isUpload: true);
+        monitor.SampleRates();
+        var rates = monitor.TakeSnapshot(includeProcesses: false);
+        Assert.Empty(rates.Processes);
+        Assert.Equal(5000, rates.TotalDownloadBytesPerSecond);
+        Assert.Equal(3500, rates.TotalUploadBytesPerSecond);
+        var full = monitor.TakeSnapshot();
+        Assert.Equal(2, full.Processes.Count);
+        Assert.Equal(full.InternetDownloadBytesPerSecond, rates.InternetDownloadBytesPerSecond);
+        Assert.Equal(full.InternetUploadBytesPerSecond, rates.InternetUploadBytesPerSecond);
+    }
+
+    [Fact]
     public void ASampleThatRunsLate_ShowsTheSpeedOverTheTimeThatPassed()
     {
         long tick = 50_000;
@@ -119,6 +137,24 @@ public class TrafficMonitorTests
         limiter.RemoveLimit(1);
         monitor.SampleRates();
         Assert.Null(monitor.TakeSnapshot().Processes.Single(p => p.ProcessId == 1).DownloadLimitBytesPerSecond);
+    }
+
+    [Fact]
+    public void Usage_PreservesEachExecutablesPathEvenAfterExit()
+    {
+        var first = new FakeProcess();
+        _running[300] = first;
+        _running[304] = new FakeProcess();
+        using var monitor = Held();
+        monitor.RecordBytes(300, "sync", 100, isUpload: false, @"C:\Tools\sync.exe");
+        monitor.RecordBytes(304, "sync", 200, isUpload: false, @"D:\同步\sync.exe");
+        monitor.SampleRates();
+        first.HasExited = true;
+        monitor.SampleRates();
+
+        var paths = monitor.TakeUsage().Processes.ToDictionary(p => p.ProcessPath!, p => p.BytesReceived);
+        Assert.Equal(100, paths[@"C:\Tools\sync.exe"]);
+        Assert.Equal(200, paths[@"D:\同步\sync.exe"]);
     }
 
     [Fact]

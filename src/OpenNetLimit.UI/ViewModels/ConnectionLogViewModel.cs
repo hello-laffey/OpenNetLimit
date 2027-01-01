@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Data;
+using OpenNetLimit.Core;
 using OpenNetLimit.UI.Services;
 
 namespace OpenNetLimit.UI.ViewModels;
@@ -23,22 +24,33 @@ public sealed class ConnectionLogRow : INotifyPropertyChanged
     public uint ProcessId { get; init; }
     public string ProcessName { get; init; } = string.Empty;
     public string Action { get; init; } = string.Empty;
+    public string Route { get; init; } = string.Empty;
+    public string RouteDisplay => Route switch
+    {
+        "Proxy" => LocalizationManager.Text("Route_ProxyClient"),
+        "Forwarder" => LocalizationManager.Text("Route_Forwarder"),
+        "Local" => LocalizationManager.Text("Route_Local"),
+        "Direct" => LocalizationManager.Text("Route_Direct"),
+        _ => Route
+    };
     public string Protocol { get; init; } = string.Empty;
     public string LocalEndpoint { get; init; } = string.Empty;
     public string RemoteEndpoint { get; init; } = string.Empty;
     public string? RemoteDomain { get; init; }
     public string RuleName { get; init; } = string.Empty;
 
-    public string TimestampDisplay => TimestampUtc.ToLocalTime().ToString("T", CultureInfo.CurrentCulture);
+    public string TimestampDisplay => ClockText.Seconds(TimestampUtc.ToLocalTime());
 
     public bool IsBlocked => Action.Equals("Blocked", StringComparison.OrdinalIgnoreCase);
     public bool IsWaiting => Action.Equals("Waiting", StringComparison.OrdinalIgnoreCase);
+    private bool IsObserved => Action.Equals("Observed", StringComparison.OrdinalIgnoreCase);
 
     public string ActionDisplay => Action.ToLowerInvariant() switch
     {
         "blocked" => LocalizationManager.Text("ConnLog_ActionBlocked"),
         "waiting" => LocalizationManager.Text("ConnLog_ActionWaiting"),
         "established" => LocalizationManager.Text("ConnLog_ActionEstablished"),
+        "observed" => LocalizationManager.Text("ConnLog_ActionObserved"),
         _ => Action
     };
 
@@ -46,6 +58,8 @@ public sealed class ConnectionLogRow : INotifyPropertyChanged
     public string RuleDisplay => RuleName.Equals("Ask mode", StringComparison.Ordinal)
         ? LocalizationManager.Text("ConnLog_RuleAskMode")
         : RuleName;
+
+    public string DetailDisplay => IsObserved ? LocalEndpoint : RuleDisplay;
 
     public string RemoteDisplay => string.IsNullOrWhiteSpace(RemoteDomain)
         ? RemoteEndpoint
@@ -57,8 +71,9 @@ public sealed class ConnectionLogRow : INotifyPropertyChanged
             SanitizeTsv(ProcessName),
             SanitizeTsv(Action),
             SanitizeTsv(Protocol),
+            SanitizeTsv(Route),
             SanitizeTsv(RemoteDisplay),
-            SanitizeTsv(RuleName));
+            SanitizeTsv(IsObserved ? LocalEndpoint : RuleName));
 
     private static string SanitizeTsv(string? value)
     {
@@ -78,7 +93,9 @@ public sealed class ConnectionLogRow : INotifyPropertyChanged
         && ProcessId == other.ProcessId
         && string.Equals(ProcessName, other.ProcessName, StringComparison.Ordinal)
         && string.Equals(Action, other.Action, StringComparison.Ordinal)
+        && string.Equals(Route, other.Route, StringComparison.Ordinal)
         && string.Equals(Protocol, other.Protocol, StringComparison.Ordinal)
+        && string.Equals(LocalEndpoint, other.LocalEndpoint, StringComparison.Ordinal)
         && string.Equals(RemoteEndpoint, other.RemoteEndpoint, StringComparison.Ordinal)
         && string.Equals(RemoteDomain, other.RemoteDomain, StringComparison.Ordinal)
         && string.Equals(RuleName, other.RuleName, StringComparison.Ordinal);
@@ -86,8 +103,9 @@ public sealed class ConnectionLogRow : INotifyPropertyChanged
     internal void Relocalize()
     {
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ActionDisplay)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RouteDisplay)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RuleDisplay)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TimestampDisplay)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DetailDisplay)));
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -112,6 +130,34 @@ public sealed class ConnectionLogViewModel : INotifyPropertyChanged
 
     public ObservableCollection<ConnectionLogRow> Entries { get; } = [];
     public ICollectionView EntriesView { get; }
+
+    private bool _monitorOnly;
+    internal bool MonitorOnly
+    {
+        get => _monitorOnly;
+        set
+        {
+            if (!SetField(ref _monitorOnly, value))
+                return;
+            if (value)
+                ActionFilter = ConnectionLogActionFilter.All;
+            OnPropertyChanged(nameof(ShowsActionFilters));
+            NotifyModeLabels();
+            NotifyConnectionStateChanged();
+        }
+    }
+
+    public bool ShowsActionFilters => !MonitorOnly;
+    public string Subtitle => LocalizationManager.Text(MonitorOnly ? "ConnLog_EtwSubtitle" : "ConnLog_Subtitle");
+    public string SearchPlaceholder => LocalizationManager.Text(MonitorOnly ? "ConnLog_EtwSearch" : "ConnLog_SearchPlaceholder");
+    public string DetailColumnHeader => LocalizationManager.Text(MonitorOnly ? "ConnLog_ColumnLocal" : "ConnLog_ColumnRule");
+
+    private void NotifyModeLabels()
+    {
+        OnPropertyChanged(nameof(Subtitle));
+        OnPropertyChanged(nameof(SearchPlaceholder));
+        OnPropertyChanged(nameof(DetailColumnHeader));
+    }
 
     private ConnectionLogActionFilter _actionFilter = ConnectionLogActionFilter.All;
     public ConnectionLogActionFilter ActionFilter
@@ -208,8 +254,10 @@ public sealed class ConnectionLogViewModel : INotifyPropertyChanged
             || row.RemoteEndpoint.Contains(needle, StringComparison.OrdinalIgnoreCase)
             || (row.RemoteDomain?.Contains(needle, StringComparison.OrdinalIgnoreCase) ?? false)
             || row.RuleName.Contains(needle, StringComparison.OrdinalIgnoreCase)
-            || row.RuleDisplay.Contains(needle, StringComparison.OrdinalIgnoreCase)
+            || row.DetailDisplay.Contains(needle, StringComparison.OrdinalIgnoreCase)
             || row.Protocol.Contains(needle, StringComparison.OrdinalIgnoreCase)
+            || row.RouteDisplay.Contains(needle, StringComparison.OrdinalIgnoreCase)
+            || row.Route.Contains(needle, StringComparison.OrdinalIgnoreCase)
             || row.Action.Contains(needle, StringComparison.OrdinalIgnoreCase)
             || row.ActionDisplay.Contains(needle, StringComparison.OrdinalIgnoreCase);
     }
@@ -241,8 +289,9 @@ public sealed class ConnectionLogViewModel : INotifyPropertyChanged
             if (raw is null || gen != _generation)
                 return;
 
-            var rows = new List<ConnectionLogRow>(raw.Count);
-            for (int i = raw.Count - 1; i >= 0; i--)
+            int count = Math.Min(MaxDisplayEntries, raw.Count);
+            var rows = new List<ConnectionLogRow>(count);
+            for (int i = raw.Count - 1; i >= raw.Count - count; i--)
             {
                 var dto = raw[i];
                 var utc = NormalizeUtc(dto.Timestamp);
@@ -266,6 +315,7 @@ public sealed class ConnectionLogViewModel : INotifyPropertyChanged
                     ProcessId = dto.ProcessId,
                     ProcessName = dto.ProcessName ?? string.Empty,
                     Action = dto.Action ?? string.Empty,
+                    Route = dto.Route ?? string.Empty,
                     Protocol = dto.Protocol ?? string.Empty,
                     LocalEndpoint = dto.LocalEndpoint ?? string.Empty,
                     RemoteEndpoint = dto.RemoteEndpoint ?? string.Empty,
@@ -329,7 +379,7 @@ public sealed class ConnectionLogViewModel : INotifyPropertyChanged
             return string.Empty;
 
         var sb = new StringBuilder();
-        sb.AppendLine("Time\tProcess\tAction\tProtocol\tRemote\tRule");
+        sb.Append("Time\tProcess\tAction\tProtocol\tRoute\tRemote\t").AppendLine(MonitorOnly ? "Local" : "Rule");
         foreach (var row in rows)
             sb.AppendLine(row.FormatTsvLine());
         return sb.ToString();
@@ -351,61 +401,14 @@ public sealed class ConnectionLogViewModel : INotifyPropertyChanged
         NoticeRaised?.Invoke(new Notice(StatusMessage, IsError: true));
     }
 
-    internal void ApplyMarketingFixture()
-    {
-        var now = DateTime.UtcNow;
-        ReplaceEntries(
-        [
-            new ConnectionLogRow
-            {
-                Sequence = 3,
-                TimestampUtc = now.AddSeconds(-4),
-                ProcessId = 4120,
-                ProcessName = "telemetry-agent",
-                Action = "Blocked",
-                Protocol = "TCP",
-                LocalEndpoint = "192.168.1.24:54812",
-                RemoteEndpoint = "203.0.113.42:443",
-                RemoteDomain = "metrics.example.net",
-                RuleName = "Block telemetry"
-            },
-            new ConnectionLogRow
-            {
-                Sequence = 2,
-                TimestampUtc = now.AddSeconds(-18),
-                ProcessId = 8840,
-                ProcessName = "updater",
-                Action = "Waiting",
-                Protocol = "TCP",
-                LocalEndpoint = "192.168.1.24:54790",
-                RemoteEndpoint = "198.51.100.17:443",
-                RemoteDomain = "updates.example.org",
-                RuleName = "Ask mode"
-            },
-            new ConnectionLogRow
-            {
-                Sequence = 1,
-                TimestampUtc = now.AddSeconds(-35),
-                ProcessId = 3204,
-                ProcessName = "steam",
-                Action = "Established",
-                Protocol = "TCP",
-                LocalEndpoint = "192.168.1.24:54601",
-                RemoteEndpoint = "192.0.2.88:443",
-                RemoteDomain = "cdn.steamstatic.com",
-                RuleName = string.Empty
-            }
-        ]);
-    }
-
     /// <summary>
     /// Why no rows show: no service, nothing seen yet, or nothing that fits the filter. Null while
     /// rows show or the first ones are on their way.
     /// </summary>
     public string? EmptyMessage => HasVisibleEntries ? null
-        : !_isConnected() && !MarketingCapture.IsEnabled ? LocalizationManager.Text("Empty_NotConnected")
-        : Entries.Count > 0 ? LocalizationManager.Text("ConnLog_Empty")
-        : _loaded ? LocalizationManager.Text("ConnLog_EmptyYet")
+        : !_isConnected() ? LocalizationManager.Text("Empty_NotConnected")
+        : Entries.Count > 0 ? LocalizationManager.Text(MonitorOnly ? "ConnLog_EtwNoMatch" : "ConnLog_Empty")
+        : _loaded ? LocalizationManager.Text(MonitorOnly ? "ConnLog_EtwEmpty" : "ConnLog_EmptyYet")
         : null;
 
     public bool IsLoading => Entries.Count == 0 && EmptyMessage is null;
@@ -420,6 +423,7 @@ public sealed class ConnectionLogViewModel : INotifyPropertyChanged
     {
         StatusMessage = null;
         StatusMessageIsError = false;
+        NotifyModeLabels();
         foreach (var row in Entries)
             row.Relocalize();
         RefreshFilter();
@@ -529,6 +533,7 @@ public sealed class ConnectionLogViewModel : INotifyPropertyChanged
         public uint ProcessId { get; set; }
         public string? ProcessName { get; set; }
         public string? Action { get; set; }
+        public string? Route { get; set; }
         public string? Protocol { get; set; }
         public string? LocalEndpoint { get; set; }
         public string? RemoteEndpoint { get; set; }

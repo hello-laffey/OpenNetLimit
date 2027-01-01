@@ -18,7 +18,7 @@ public sealed class RestServerCheckTests
     public async Task AnotherProgramOnThePort_GetsNoKey_AndIsNamed()
     {
         using var listener = new KeyListener();
-        using var client = Cli.CreateClient(listener.Url, Key, throughTunnel: false);
+        using var client = Cli.CreateClient(listener.Url, Key);
 
         var thrown = await Assert.ThrowsAsync<HttpRequestException>(() => OpenNetLimit.CLI.LocalPipeTransport.SendAsync(
             client, listener.Url, pipeAllowed: false, HttpMethod.Get, "/api/v1/rules", null,
@@ -39,7 +39,7 @@ public sealed class RestServerCheckTests
     {
         using var listener = new KeyListener();
         UrlReservation[] reservations = sddl is null ? [] : [new($"http://127.0.0.1:{listener.Port}/", sddl)];
-        using var client = Cli.CreateClient(listener.Url, Key, throughTunnel: false, (connection, scheme) =>
+        using var client = Cli.CreateClient(listener.Url, Key, (connection, scheme) =>
             RestServerCheck.RequireTheService(connection, scheme, _ => WindowsWebServer, () => reservations));
 
         var failure = await Record.ExceptionAsync(() => client.GetAsync(listener.Url + "/api/v1/rules"));

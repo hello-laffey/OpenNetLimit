@@ -20,11 +20,13 @@ public sealed class LocalMmdbGeoIpResolver : IGeoIpResolver
     private readonly object _evictLock = new();
 
     public bool IsLoaded => _reader is not null;
-    public string DatabasePath { get; }
+    public string? DatabasePath { get; }
 
-    public LocalMmdbGeoIpResolver(string databasePath, ILogger<LocalMmdbGeoIpResolver> logger)
+    public LocalMmdbGeoIpResolver(string? databasePath, ILogger<LocalMmdbGeoIpResolver> logger)
     {
         DatabasePath = databasePath;
+        if (databasePath is null)
+            return;
         try
         {
             _reader = MmdbReader.Load(databasePath);
@@ -52,7 +54,7 @@ public sealed class LocalMmdbGeoIpResolver : IGeoIpResolver
 
     public GeoIpInfo? GetCached(IPAddress ipAddress)
     {
-        if (_reader is null || FreeIpApiGeoIpResolver.IsNonPublicAddress(ipAddress))
+        if (_reader is null || IsNonPublicAddress(ipAddress))
             return null;
 
         var ip = Normalize(ipAddress);
@@ -68,7 +70,7 @@ public sealed class LocalMmdbGeoIpResolver : IGeoIpResolver
 
     public string? GetCachedCountryCode(IPAddress ipAddress)
     {
-        if (_reader is null || FreeIpApiGeoIpResolver.IsNonPublicAddress(ipAddress))
+        if (_reader is null || IsNonPublicAddress(ipAddress))
             return null;
 
         if (_countryCache.TryGetValue(ipAddress, out var code))
@@ -94,7 +96,10 @@ public sealed class LocalMmdbGeoIpResolver : IGeoIpResolver
     {
         var ip = Normalize(ipAddress);
 
-        if (FreeIpApiGeoIpResolver.IsNonPublicAddress(ipAddress))
+        if (DatabasePath is null)
+            return new GeoIpInfo { IpAddress = ip, Status = GeoIpStatus.Disabled };
+
+        if (IsNonPublicAddress(ipAddress))
             return new GeoIpInfo { IpAddress = ip, Status = GeoIpStatus.PrivateAddress, Error = "Non-public address" };
 
         if (_reader is null)
@@ -174,6 +179,37 @@ public sealed class LocalMmdbGeoIpResolver : IGeoIpResolver
         if (_countryCache.Count >= MaxCacheEntries)
             _countryCache.Clear();
         _countryCache[ipAddress] = countryCode;
+    }
+
+    private static bool IsNonPublicAddress(IPAddress ipAddress)
+    {
+        if (ipAddress.IsIPv4MappedToIPv6)
+            ipAddress = ipAddress.MapToIPv4();
+
+        if (IPAddress.IsLoopback(ipAddress))
+            return true;
+
+        Span<byte> bytes = stackalloc byte[16];
+        if (!ipAddress.TryWriteBytes(bytes, out int len))
+            return true;
+
+        if (len == 16)
+        {
+            return ipAddress.IsIPv6LinkLocal
+                || ipAddress.IsIPv6Multicast
+                || ipAddress.IsIPv6SiteLocal
+                || ipAddress.Equals(IPAddress.IPv6Any)
+                || (bytes[0] & 0xFE) == 0xFC
+                || (bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xFF && bytes[3] == 0x9B);
+        }
+
+        return bytes[0] == 0
+            || bytes[0] == 10
+            || (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127)
+            || (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31)
+            || (bytes[0] == 192 && bytes[1] == 168)
+            || (bytes[0] == 169 && bytes[1] == 254)
+            || bytes[0] >= 224;
     }
 
     private static string Normalize(IPAddress ipAddress) =>

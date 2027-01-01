@@ -152,7 +152,6 @@ public static partial class DiagnoseBundle
         envBuilder.AppendLine($"Framework: {RuntimeInformation.FrameworkDescription}");
         envBuilder.AppendLine($"OPENNETLIMIT_API_URL set: {!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OPENNETLIMIT_API_URL"))}");
         envBuilder.AppendLine($"OPENNETLIMIT_API_KEY set: {!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OPENNETLIMIT_API_KEY"))}");
-        envBuilder.AppendLine($"OPENNETLIMIT_NO_UPDATE_CHECK: {Environment.GetEnvironmentVariable("OPENNETLIMIT_NO_UPDATE_CHECK") ?? "(unset)"}");
         envBuilder.AppendLine($"IncludeApps: {includeApps}");
         envBuilder.AppendLine();
         var serviceConfigText = (await serviceConfig).Value;
@@ -195,8 +194,6 @@ public static partial class DiagnoseBundle
         if (status is not null)
         {
             zip.Write("service-status.json", RedactJson(status, includeApps));
-            if (ReadableVirusTotalKey(status) is { } caution)
-                cautions.Add(caution);
         }
         await TryCollectEndpointAsync(zip, "pc-limit.json", "/api/v1/pc-limit",
             includeApps, fetchEndpoint, warnings, ct);
@@ -260,35 +257,6 @@ public static partial class DiagnoseBundle
         zip.Write("manifest.json", JsonSerializer.Serialize(manifest, IndentedJson));
 
         return new DiagnoseResult(fullOutput, zip.Entries, warnings) { Cautions = cautions, DriverPolicy = driverPolicyPart.Value };
-    }
-
-    /// <summary>What to say when the service's status says its environment holds a VirusTotal key, or null.</summary>
-    private static DiagnoseCaution? ReadableVirusTotalKey(string status)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(status);
-            if (!IsTrue("virusTotalKeyInEnvironment"))
-                return null;
-            const string variable = "OPENNETLIMIT_VIRUSTOTAL_API_KEY";
-            bool saved = IsTrue("virusTotalKeySaved");
-            return new DiagnoseCaution(DiagnoseCautionKind.ReadableVirusTotalKey,
-                $"every account on this PC can read the VirusTotal key in {variable}. " + (saved
-                    ? "The service uses the saved key and ignores this one, so remove the variable."
-                    : "Save the key with `onl virustotal-key set` in an Administrator terminal, then remove the variable and restart the service."))
-            {
-                Variable = variable,
-                KeySaved = saved
-            };
-
-            bool IsTrue(string name) => doc.RootElement.ValueKind == JsonValueKind.Object
-                && doc.RootElement.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
-        }
-        catch (JsonException)
-        {
-            // Not a status, and the entry in the bundle shows what it was.
-            return null;
-        }
     }
 
     internal static string RedactText(string input)
@@ -908,23 +876,13 @@ public static partial class DiagnoseBundle
     }
 
     /// <summary>The folder the service keeps its state in.</summary>
-    public static string ServiceDataFolder =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OpenNetLimit");
+    public static string ServiceDataFolder => DataLocation.EngineDirectory;
 
-    /// <summary>Where the app saves bundles unless told otherwise: %LOCALAPPDATA%\OpenNetLimit\Diagnostics.</summary>
-    public static string DefaultFolder => Path.Combine(UserFolder, "Diagnostics");
+    /// <summary>Where the app saves bundles unless told otherwise.</summary>
+    public static string DefaultFolder => Path.Combine(DataLocation.UserDirectory, "Diagnostics");
 
     /// <summary>Where <c>onl selftest</c> leaves its last result for the bundle, one per Windows user.</summary>
-    public static string LastSelfTestPath => Path.Combine(UserFolder, "last-selftest.txt");
-
-    private static string UserFolder
-    {
-        get
-        {
-            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            return Path.Combine(string.IsNullOrEmpty(local) ? Path.GetTempPath() : local, "OpenNetLimit");
-        }
-    }
+    public static string LastSelfTestPath => Path.Combine(DataLocation.UserDirectory, "last-selftest.txt");
 
     /// <summary>A new bundle's file name, with the time it was made.</summary>
     public static string NewFileName() =>

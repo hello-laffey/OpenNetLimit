@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using Microsoft.Data.Sqlite;
 using OpenNetLimit.Core.Models;
 
@@ -8,6 +9,10 @@ public sealed class TrafficStatsDb : IDisposable
 {
     private readonly SqliteConnection _connection;
     private readonly object _dbLock = new();
+    private readonly SqliteCommand _addUsage;
+    private readonly SqliteCommand _recordSpeed;
+    private readonly Dictionary<(string Name, string Path), Counters> _byApp = [];
+    private const string WriteTimeout = "PRAGMA busy_timeout=5000;";
 
     /// <summary>
     /// History reads have a connection and a lock of their own. A write can wait 5 seconds for
@@ -35,7 +40,7 @@ public sealed class TrafficStatsDb : IDisposable
         if (dir is not null)
             Directory.CreateDirectory(dir);
 
-        _connection = new SqliteConnection($"Data Source={dbPath}");
+        _connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = dbPath }.ToString());
         try
         {
             _connection.Open();
@@ -44,6 +49,37 @@ public sealed class TrafficStatsDb : IDisposable
             _connection.CreateCollation(NameCollation, (a, b) => string.Compare(a, b, StringComparison.OrdinalIgnoreCase));
             InitializeSchema();
             RewriteLocalCalendarDates();
+            // Microsoft.Data.Sqlite keeps the prepared statements until the command is disposed.
+            _addUsage = _connection.CreateCommand();
+            _addUsage.CommandText = AddUsageSql;
+            var parameters = _addUsage.Parameters;
+            parameters.Add("@name", SqliteType.Text);
+            parameters.Add("@path", SqliteType.Text);
+            parameters.Add("@hour_utc", SqliteType.Text);
+            parameters.Add("@date_utc", SqliteType.Text);
+            parameters.Add("@recv", SqliteType.Integer);
+            parameters.Add("@sent", SqliteType.Integer);
+            parameters.Add("@localRecv", SqliteType.Integer);
+            parameters.Add("@localSent", SqliteType.Integer);
+            parameters.Add("@repeatRecv", SqliteType.Integer);
+            parameters.Add("@repeatSent", SqliteType.Integer);
+            parameters.Add("@proxyRecv", SqliteType.Integer);
+            parameters.Add("@proxySent", SqliteType.Integer);
+            parameters.Add("@isProxy", SqliteType.Integer);
+
+            _recordSpeed = _connection.CreateCommand();
+            _recordSpeed.CommandText = """
+                INSERT INTO line_speed_daily (date_utc, highest_received, highest_sent)
+                VALUES (@date, @recv, @sent)
+                ON CONFLICT(date_utc) DO UPDATE SET
+                    highest_received = MAX(highest_received, @recv),
+                    highest_sent = MAX(highest_sent, @sent)
+                WHERE @recv > highest_received OR @sent > highest_sent;
+                """;
+            _recordSpeed.Parameters.Add("@date", SqliteType.Text);
+            _recordSpeed.Parameters.Add("@recv", SqliteType.Integer);
+            _recordSpeed.Parameters.Add("@sent", SqliteType.Integer);
+
             _reader = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = dbPath, Pooling = false }.ToString());
             _reader.Open();
             _reader.CreateCollation(NameCollation, (a, b) => string.Compare(a, b, StringComparison.OrdinalIgnoreCase));
@@ -74,7 +110,12 @@ public sealed class TrafficStatsDb : IDisposable
             using (var find = _connection.CreateCommand())
             {
                 find.Transaction = transaction;
-                find.CommandText = $"SELECT DISTINCT {column} FROM {table} WHERE {column} < '2000' OR {column} >= '2200';";
+                // Two primary-key ranges, not a scan of every saved hour on every start.
+                find.CommandText = $"""
+                    SELECT {column} FROM {table} WHERE {column} < '2000'
+                    UNION
+                    SELECT {column} FROM {table} WHERE {column} >= '2200';
+                    """;
                 using var reader = find.ExecuteReader();
                 while (reader.Read())
                     keys.Add(reader.GetString(0));
@@ -87,13 +128,9 @@ public sealed class TrafficStatsDb : IDisposable
                 using var move = _connection.CreateCommand();
                 move.Transaction = transaction;
                 move.CommandText = $"""
-                    INSERT INTO {table} (process_name, {column}, bytes_received, bytes_sent, local_received, local_sent)
-                    SELECT process_name, @new, bytes_received, bytes_sent, local_received, local_sent FROM {table} WHERE {column} = @old
-                    ON CONFLICT(process_name, {column}) DO UPDATE SET
-                        bytes_received = bytes_received + excluded.bytes_received,
-                        bytes_sent = bytes_sent + excluded.bytes_sent,
-                        local_received = local_received + excluded.local_received,
-                        local_sent = local_sent + excluded.local_sent;
+                    INSERT INTO {table} (process_name, process_path, {column}, {CounterColumns})
+                    SELECT process_name, process_path, @new, {CounterColumns} FROM {table} WHERE {column} = @old
+                    ON CONFLICT({column}, process_name, process_path) DO UPDATE SET {MergeCounters};
                     DELETE FROM {table} WHERE {column} = @old;
                     """;
                 move.Parameters.AddWithValue("@new", key.Contains('T') ? HourKey(time) : DayKey(time));
@@ -132,92 +169,181 @@ public sealed class TrafficStatsDb : IDisposable
 
     private void InitializeSchema()
     {
-        using var cmd = _connection.CreateCommand();
-        cmd.CommandText = """
-            CREATE TABLE IF NOT EXISTS traffic_hourly (
-                process_name TEXT NOT NULL,
-                hour_utc TEXT NOT NULL,
-                bytes_received INTEGER NOT NULL DEFAULT 0,
-                bytes_sent INTEGER NOT NULL DEFAULT 0,
-                PRIMARY KEY (process_name, hour_utc)
-            );
-            CREATE TABLE IF NOT EXISTS traffic_daily (
-                process_name TEXT NOT NULL,
-                date_utc TEXT NOT NULL,
-                bytes_received INTEGER NOT NULL DEFAULT 0,
-                bytes_sent INTEGER NOT NULL DEFAULT 0,
-                PRIMARY KEY (process_name, date_utc)
-            );
-            CREATE TABLE IF NOT EXISTS line_speed_daily (
-                date_utc TEXT NOT NULL PRIMARY KEY,
-                highest_received INTEGER NOT NULL DEFAULT 0,
-                highest_sent INTEGER NOT NULL DEFAULT 0
-            );
-            CREATE INDEX IF NOT EXISTS idx_hourly_hour ON traffic_hourly(hour_utc);
-            CREATE INDEX IF NOT EXISTS idx_daily_date ON traffic_daily(date_utc);
-            """;
-        cmd.ExecuteNonQuery();
-        AddMissingColumns();
+        // Pointer maps must be enabled before the first table. Retrofitting them into a
+        // populated file requires a full VACUUM; leave those files to reuse their free pages.
+        using (var setup = _connection.CreateCommand())
+        {
+            setup.CommandText = "PRAGMA page_count;";
+            if (setup.ExecuteScalar() is 0L)
+            {
+                setup.CommandText = "PRAGMA auto_vacuum=INCREMENTAL;";
+                setup.ExecuteNonQuery();
+            }
+        }
+
+        using (var transaction = _connection.BeginTransaction())
+        using (var cmd = _connection.CreateCommand())
+        {
+            cmd.Transaction = transaction;
+            EnsureTrafficTable(cmd, "traffic_hourly", "hour_utc");
+            EnsureTrafficTable(cmd, "traffic_daily", "date_utc");
+            cmd.CommandText = """
+                CREATE TABLE IF NOT EXISTS line_speed_daily (
+                    date_utc TEXT NOT NULL PRIMARY KEY,
+                    highest_received INTEGER NOT NULL DEFAULT 0,
+                    highest_sent INTEGER NOT NULL DEFAULT 0
+                );
+                """;
+            cmd.ExecuteNonQuery();
+            transaction.Commit();
+        }
 
         using var walCmd = _connection.CreateCommand();
-        walCmd.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
+        // On both old and new databases, trim an oversized WAL when SQLite can reuse it.
+        walCmd.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=4194304;" + WriteTimeout;
         walCmd.ExecuteNonQuery();
     }
 
     /// <summary>
-    /// The local network's part of each row. It's NULL in a row an older version wrote, which was
-    /// never split, and stays NULL when more is added to that row: the hour and the day of the
-    /// update aren't split either. The repeated part counts for the PC in another app's row, a
-    /// VPN's own, so the total of all apps leaves it out. An older version counted those bytes in both.
+    /// Older keys were just name and period. Rebuild both tables in the same transaction; an
+    /// unknown path must not be attributed to a later executable of the same name. Put the period
+    /// first so a date range uses the primary key without storing a second copy of every path.
     /// </summary>
-    private void AddMissingColumns()
+    private static void EnsureTrafficTable(SqliteCommand cmd, string table, string period)
     {
-        using var transaction = _connection.BeginTransaction();
-        foreach (var table in new[] { "traffic_hourly", "traffic_daily" })
+        cmd.CommandText = $"SELECT name FROM pragma_table_info('{table}');";
+        var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var reader = cmd.ExecuteReader())
+            while (reader.Read())
+                columns.Add(reader.GetString(0));
+
+        if (columns.Contains("process_path"))
         {
-            foreach (var (column, type) in new[]
+            // The key hasn't changed. SQLite can supply the defaults for old rows in place.
+            foreach (var column in new[] { "proxy_received", "proxy_sent", "is_proxy" })
             {
-                ("local_received", "INTEGER"), ("local_sent", "INTEGER"),
-                ("repeated_received", "INTEGER NOT NULL DEFAULT 0"), ("repeated_sent", "INTEGER NOT NULL DEFAULT 0")
-            })
-            {
-                using var cmd = _connection.CreateCommand();
-                cmd.Transaction = transaction;
-                cmd.CommandText = $"SELECT EXISTS(SELECT 1 FROM pragma_table_info('{table}') WHERE name = '{column}');";
-                if (cmd.ExecuteScalar() is 1L)
+                if (columns.Contains(column))
                     continue;
-                cmd.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {type};";
+                cmd.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0;";
                 cmd.ExecuteNonQuery();
             }
+            return;
         }
-        transaction.Commit();
+
+        if (columns.Count > 0)
+        {
+            cmd.CommandText = $"ALTER TABLE {table} RENAME TO {table}_legacy;";
+            cmd.ExecuteNonQuery();
+        }
+
+        cmd.CommandText = $"""
+            CREATE TABLE {table} (
+                process_name TEXT NOT NULL,
+                process_path TEXT NOT NULL DEFAULT '',
+                {period} TEXT NOT NULL,
+                bytes_received INTEGER NOT NULL DEFAULT 0,
+                bytes_sent INTEGER NOT NULL DEFAULT 0,
+                local_received INTEGER,
+                local_sent INTEGER,
+                repeated_received INTEGER NOT NULL DEFAULT 0,
+                repeated_sent INTEGER NOT NULL DEFAULT 0,
+                proxy_received INTEGER NOT NULL DEFAULT 0,
+                proxy_sent INTEGER NOT NULL DEFAULT 0,
+                is_proxy INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY ({period}, process_name, process_path)
+            ) WITHOUT ROWID;
+            """;
+        cmd.ExecuteNonQuery();
+
+        if (columns.Count == 0)
+            return;
+
+        // Before the local/internet split there was no way to tell (NULL), and before VPN
+        // accounting all traffic counted towards the PC total (zero repeated bytes).
+        string Legacy(string column, string missing) => columns.Contains(column) ? column : missing;
+        cmd.CommandText = $"""
+            INSERT INTO {table} (process_name, {period}, {CounterColumns})
+            SELECT process_name, {period}, bytes_received, bytes_sent,
+                {Legacy("local_received", "NULL")}, {Legacy("local_sent", "NULL")},
+                {Legacy("repeated_received", "0")}, {Legacy("repeated_sent", "0")},
+                {Legacy("proxy_received", "0")}, {Legacy("proxy_sent", "0")}, {Legacy("is_proxy", "0")}
+            FROM {table}_legacy;
+            DROP TABLE {table}_legacy;
+            """;
+        cmd.ExecuteNonQuery();
     }
 
-    /// <summary>
-    /// What a period moved, and how much of it was internet and local traffic. SUM leaves out the
-    /// rows that aren't split, and is NULL when none of them is.
-    /// </summary>
-    private const string SumColumns = """
+    // Subtract before summing: rows without a local split contribute to neither side, and
+    // SUM stays NULL if no row is split. A VPN's inner traffic isn't external a second time.
+    private const string ExternalColumns = """
+        SUM(bytes_received - repeated_received - local_received),
+        SUM(bytes_sent - repeated_sent - local_sent)
+        """;
+
+    private const string SplitColumns = $"""
+        SUM(local_received),
+        SUM(local_sent),
+        SUM(proxy_received),
+        SUM(proxy_sent),
+        MAX(is_proxy),
+        {ExternalColumns}
+        """;
+
+    // Per-app internet usage still includes the app's own traffic through a VPN.
+    private const string SumColumns = $"""
         SUM(bytes_received),
         SUM(bytes_sent),
         SUM(bytes_received - local_received),
         SUM(bytes_sent - local_sent),
-        SUM(local_received),
-        SUM(local_sent)
+        {SplitColumns}
         """;
 
-    /// <summary><see cref="SumColumns"/> for all apps together, where what went through a VPN counts once.</summary>
-    private const string PcSumColumns = """
+    private const string PcSumColumns = $"""
         SUM(bytes_received - repeated_received),
         SUM(bytes_sent - repeated_sent),
-        SUM(bytes_received - repeated_received - local_received),
-        SUM(bytes_sent - repeated_sent - local_sent),
-        SUM(local_received),
-        SUM(local_sent)
+        {ExternalColumns},
+        {SplitColumns},
+        SUM(repeated_received),
+        SUM(repeated_sent)
         """;
+
+    private static void ReadSplit(SqliteDataReader reader, TrafficSplit row)
+    {
+        row.InternetBytesReceived = NullableInt64(reader, 4);
+        row.InternetBytesSent = NullableInt64(reader, 5);
+        row.LocalBytesReceived = NullableInt64(reader, 6);
+        row.LocalBytesSent = NullableInt64(reader, 7);
+        row.ProxyBytesReceived = reader.GetInt64(8);
+        row.ProxyBytesSent = reader.GetInt64(9);
+        row.IsProxy = reader.GetBoolean(10);
+        row.ExternalBytesReceived = NullableInt64(reader, 11);
+        row.ExternalBytesSent = NullableInt64(reader, 12);
+    }
 
     private static long? NullableInt64(SqliteDataReader reader, int column) =>
         reader.IsDBNull(column) ? null : reader.GetInt64(column);
+
+    internal static bool HasUsage(ProcessUsageDelta app) =>
+        app.BytesReceived != 0 || app.BytesSent != 0 || app.ProxyBytesReceived != 0 || app.ProxyBytesSent != 0;
+
+    private struct Counters
+    {
+        public long Received, Sent, LocalReceived, LocalSent, RepeatedReceived, RepeatedSent, ProxyReceived, ProxySent;
+        public bool IsProxy;
+
+        public void Add(ProcessUsageDelta app)
+        {
+            Received += app.BytesReceived;
+            Sent += app.BytesSent;
+            LocalReceived += app.LocalBytesReceived;
+            LocalSent += app.LocalBytesSent;
+            RepeatedReceived += app.RepeatedBytesReceived;
+            RepeatedSent += app.RepeatedBytesSent;
+            ProxyReceived += app.ProxyBytesReceived;
+            ProxySent += app.ProxyBytesSent;
+            IsProxy |= app.IsProxy;
+        }
+    }
 
     public void RecordUsage(TrafficUsageDelta usage) => RecordUsage([usage]);
 
@@ -230,114 +356,128 @@ public sealed class TrafficStatsDb : IDisposable
     {
         lock (_dbLock)
         {
-            if (_disposed)
+            if (_disposed || intervals.Count == 0)
                 return;
-            using var transaction = _connection.BeginTransaction();
+            SqliteTransaction? transaction = null;
             try
             {
-                using var hourlyCmd = _connection.CreateCommand();
-                hourlyCmd.Transaction = transaction;
-                hourlyCmd.CommandText = """
-                    INSERT INTO traffic_hourly (process_name, hour_utc, bytes_received, bytes_sent, local_received, local_sent,
-                        repeated_received, repeated_sent)
-                    VALUES (@name, @hour, @recv, @sent, @localRecv, @localSent, @repeatRecv, @repeatSent)
-                    ON CONFLICT(process_name, hour_utc) DO UPDATE SET
-                        bytes_received = bytes_received + @recv,
-                        bytes_sent = bytes_sent + @sent,
-                        local_received = local_received + @localRecv,
-                        local_sent = local_sent + @localSent,
-                        repeated_received = repeated_received + @repeatRecv,
-                        repeated_sent = repeated_sent + @repeatSent;
-                    """;
-                var hName = hourlyCmd.Parameters.Add("@name", SqliteType.Text);
-                var hHour = hourlyCmd.Parameters.Add("@hour", SqliteType.Text);
-                var hRecv = hourlyCmd.Parameters.Add("@recv", SqliteType.Integer);
-                var hSent = hourlyCmd.Parameters.Add("@sent", SqliteType.Integer);
-                var hLocalRecv = hourlyCmd.Parameters.Add("@localRecv", SqliteType.Integer);
-                var hLocalSent = hourlyCmd.Parameters.Add("@localSent", SqliteType.Integer);
-                var hRepeatRecv = hourlyCmd.Parameters.Add("@repeatRecv", SqliteType.Integer);
-                var hRepeatSent = hourlyCmd.Parameters.Add("@repeatSent", SqliteType.Integer);
-
-                using var dailyCmd = _connection.CreateCommand();
-                dailyCmd.Transaction = transaction;
-                dailyCmd.CommandText = """
-                    INSERT INTO traffic_daily (process_name, date_utc, bytes_received, bytes_sent, local_received, local_sent,
-                        repeated_received, repeated_sent)
-                    VALUES (@name, @date, @recv, @sent, @localRecv, @localSent, @repeatRecv, @repeatSent)
-                    ON CONFLICT(process_name, date_utc) DO UPDATE SET
-                        bytes_received = bytes_received + @recv,
-                        bytes_sent = bytes_sent + @sent,
-                        local_received = local_received + @localRecv,
-                        local_sent = local_sent + @localSent,
-                        repeated_received = repeated_received + @repeatRecv,
-                        repeated_sent = repeated_sent + @repeatSent;
-                    """;
-                var dName = dailyCmd.Parameters.Add("@name", SqliteType.Text);
-                var dDate = dailyCmd.Parameters.Add("@date", SqliteType.Text);
-                var dRecv = dailyCmd.Parameters.Add("@recv", SqliteType.Integer);
-                var dSent = dailyCmd.Parameters.Add("@sent", SqliteType.Integer);
-                var dLocalRecv = dailyCmd.Parameters.Add("@localRecv", SqliteType.Integer);
-                var dLocalSent = dailyCmd.Parameters.Add("@localSent", SqliteType.Integer);
-                var dRepeatRecv = dailyCmd.Parameters.Add("@repeatRecv", SqliteType.Integer);
-                var dRepeatSent = dailyCmd.Parameters.Add("@repeatSent", SqliteType.Integer);
-
-                foreach (var usage in intervals)
+                var next = 0;
+                while (next < intervals.Count)
                 {
-                    RecordLineSpeed(usage, transaction);
-                    hHour.Value = HourKey(usage.Timestamp);
-                    dDate.Value = DayKey(usage.Timestamp);
-                    foreach (var proc in usage.Processes)
+                    // Multiple PIDs of the same executable share one row. Fold adjacent intervals
+                    // in the same hour too, without sorting a retry batch or merging distinct paths.
+                    var at = intervals[next].Timestamp;
+                    var hour = at.Ticks / TimeSpan.TicksPerHour;
+                    long download = 0, upload = 0;
+                    do
                     {
-                        if (proc.BytesReceived == 0 && proc.BytesSent == 0)
-                            continue;
+                        var usage = intervals[next++];
+                        download = Math.Max(download, usage.LineDownloadBytesPerSecond);
+                        upload = Math.Max(upload, usage.LineUploadBytesPerSecond);
+                        foreach (var app in usage.Processes)
+                        {
+                            if (!HasUsage(app))
+                                continue;
+                            var key = (app.ProcessName, app.ProcessPath ?? string.Empty);
+                            CollectionsMarshal.GetValueRefOrAddDefault(_byApp, key, out _).Add(app);
+                        }
+                    }
+                    while (next < intervals.Count && intervals[next].Timestamp.Ticks / TimeSpan.TicksPerHour == hour);
 
-                        hName.Value = proc.ProcessName;
-                        hRecv.Value = proc.BytesReceived;
-                        hSent.Value = proc.BytesSent;
-                        hLocalRecv.Value = proc.LocalBytesReceived;
-                        hLocalSent.Value = proc.LocalBytesSent;
-                        hRepeatRecv.Value = proc.RepeatedBytesReceived;
-                        hRepeatSent.Value = proc.RepeatedBytesSent;
-                        hourlyCmd.ExecuteNonQuery();
+                    if (_byApp.Count == 0 && download == 0 && upload == 0)
+                        continue;
 
-                        dName.Value = proc.ProcessName;
-                        dRecv.Value = proc.BytesReceived;
-                        dSent.Value = proc.BytesSent;
-                        dLocalRecv.Value = proc.LocalBytesReceived;
-                        dLocalSent.Value = proc.LocalBytesSent;
-                        dRepeatRecv.Value = proc.RepeatedBytesReceived;
-                        dRepeatSent.Value = proc.RepeatedBytesSent;
-                        dailyCmd.ExecuteNonQuery();
+                    transaction ??= _connection.BeginTransaction();
+                    var day = DayKey(at);
+                    if (download > 0 || upload > 0)
+                    {
+                        _recordSpeed.Transaction = transaction;
+                        _recordSpeed.Parameters["@date"].Value = day;
+                        _recordSpeed.Parameters["@recv"].Value = download;
+                        _recordSpeed.Parameters["@sent"].Value = upload;
+                        _recordSpeed.ExecuteNonQuery();
+                    }
+                    if (_byApp.Count > 0)
+                    {
+                        WriteHour(transaction, HourKey(at), day);
+                        _byApp.Clear();
                     }
                 }
-                transaction.Commit();
+                transaction?.Commit();
             }
             catch
             {
-                transaction.Rollback();
+                transaction?.Rollback();
                 throw;
+            }
+            finally
+            {
+                _byApp.Clear();
+                _addUsage.Transaction = null;
+                _recordSpeed.Transaction = null;
+                transaction?.Dispose();
             }
         }
     }
 
-    /// <summary>Keeps each day's highest line speed. It says nothing about which program ran.</summary>
-    private void RecordLineSpeed(TrafficUsageDelta usage, SqliteTransaction transaction)
+    private const string CounterColumns = """
+        bytes_received, bytes_sent, local_received, local_sent, repeated_received, repeated_sent,
+        proxy_received, proxy_sent, is_proxy
+        """;
+
+    private const string MergeCounters = """
+        bytes_received = bytes_received + excluded.bytes_received,
+        bytes_sent = bytes_sent + excluded.bytes_sent,
+        local_received = local_received + excluded.local_received,
+        local_sent = local_sent + excluded.local_sent,
+        repeated_received = repeated_received + excluded.repeated_received,
+        repeated_sent = repeated_sent + excluded.repeated_sent,
+        proxy_received = proxy_received + excluded.proxy_received,
+        proxy_sent = proxy_sent + excluded.proxy_sent,
+        is_proxy = MAX(is_proxy, excluded.is_proxy)
+        """;
+
+    private static readonly string AddUsageSql = AddUsage("traffic_hourly", "hour_utc") + AddUsage("traffic_daily", "date_utc");
+
+    private static string AddUsage(string table, string period) => $"""
+        INSERT INTO {table} (process_name, process_path, {period}, {CounterColumns})
+        VALUES (@name, @path, @{period}, @recv, @sent, @localRecv, @localSent, @repeatRecv, @repeatSent,
+            @proxyRecv, @proxySent, @isProxy)
+        ON CONFLICT({period}, process_name, process_path) DO UPDATE SET {MergeCounters};
+        """;
+
+    private void WriteHour(SqliteTransaction transaction, string hour, string day)
     {
-        if (usage.LineDownloadBytesPerSecond <= 0 && usage.LineUploadBytesPerSecond <= 0)
-            return;
-        using var cmd = _connection.CreateCommand();
-        cmd.Transaction = transaction;
-        cmd.CommandText = """
-            INSERT INTO line_speed_daily (date_utc, highest_received, highest_sent)
-            VALUES (@date, @recv, @sent)
-            ON CONFLICT(date_utc) DO UPDATE SET
-                highest_received = MAX(highest_received, @recv),
-                highest_sent = MAX(highest_sent, @sent);
-            """;
-        cmd.Parameters.AddWithValue("@date", DayKey(usage.Timestamp));
-        cmd.Parameters.AddWithValue("@recv", usage.LineDownloadBytesPerSecond);
-        cmd.Parameters.AddWithValue("@sent", usage.LineUploadBytesPerSecond);
-        cmd.ExecuteNonQuery();
+        _addUsage.Transaction = transaction;
+        var parameters = _addUsage.Parameters;
+        parameters["@hour_utc"].Value = hour;
+        parameters["@date_utc"].Value = day;
+        var name = parameters["@name"];
+        var path = parameters["@path"];
+        var recv = parameters["@recv"];
+        var sent = parameters["@sent"];
+        var localRecv = parameters["@localRecv"];
+        var localSent = parameters["@localSent"];
+        var repeatRecv = parameters["@repeatRecv"];
+        var repeatSent = parameters["@repeatSent"];
+        var proxyRecv = parameters["@proxyRecv"];
+        var proxySent = parameters["@proxySent"];
+        var isProxy = parameters["@isProxy"];
+        foreach (var ((processName, processPath), bytes) in _byApp)
+        {
+            name.Value = processName;
+            path.Value = processPath;
+            recv.Value = bytes.Received;
+            sent.Value = bytes.Sent;
+            localRecv.Value = bytes.LocalReceived;
+            localSent.Value = bytes.LocalSent;
+            repeatRecv.Value = bytes.RepeatedReceived;
+            repeatSent.Value = bytes.RepeatedSent;
+            proxyRecv.Value = bytes.ProxyReceived;
+            proxySent.Value = bytes.ProxySent;
+            isProxy.Value = bytes.IsProxy;
+            _addUsage.ExecuteNonQuery();
+        }
     }
 
     /// <summary>A whole-PC limit from the highest speeds in the history.</summary>
@@ -377,36 +517,53 @@ public sealed class TrafficStatsDb : IDisposable
         }
     }
 
-    public List<TrafficStatEntry> GetHourlyStats(string? processName, int hours = 24)
+    private readonly record struct Buckets(string Table, string Period, string First, string Last);
+
+    private Buckets LastHours(int count)
+    {
+        var now = _utcNow();
+        return new("traffic_hourly", "hour_utc", HourKey(now.AddHours(1 - count)), HourKey(now));
+    }
+
+    private Buckets LastDays(int count)
+    {
+        var today = DateOnly.FromDateTime(_utcNow());
+        return Days(today.AddDays(1 - count), today);
+    }
+
+    private static Buckets Days(DateOnly from, DateOnly to) => new("traffic_daily", "date_utc",
+        from.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), to.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+
+    public List<TrafficStatEntry> GetHourlyStats(string? processName, int hours = 24, string? processPath = null) =>
+        GetStats(LastHours(hours), processName, processPath);
+
+    public List<TrafficStatEntry> GetDailyStats(string? processName, int days = 30, string? processPath = null) =>
+        GetStats(LastDays(days), processName, processPath);
+
+    public List<TrafficStatEntry> GetDailyStats(string? processName, DateOnly from, DateOnly to, string? processPath = null) =>
+        GetStats(Days(from, to), processName, processPath);
+
+    private List<TrafficStatEntry> GetStats(Buckets buckets, string? processName, string? processPath)
     {
         return Read<List<TrafficStatEntry>>([], cmd =>
         {
-            var since = HourKey(_utcNow().AddHours(-hours));
-
+            var all = processName is null && processPath is null;
+            cmd.CommandText = $"""
+                SELECT {(all ? "'ALL'" : "MIN(process_name)")}, {buckets.Period}, {(all ? PcSumColumns : SumColumns)}
+                FROM {buckets.Table}
+                WHERE {buckets.Period} BETWEEN @first AND @last
+                    {(processName is null ? "" : "AND process_name = @name COLLATE APP_NAME")}
+                    {(processPath is null ? "" : "AND process_path = @path COLLATE APP_NAME")}
+                GROUP BY {buckets.Period}
+                ORDER BY {buckets.Period};
+                """;
+            cmd.Parameters.AddWithValue("@first", buckets.First);
+            cmd.Parameters.AddWithValue("@last", buckets.Last);
             if (processName is not null)
-            {
-                cmd.CommandText = $"""
-                    SELECT MIN(process_name) as process_name, hour_utc, {SumColumns}
-                    FROM traffic_hourly
-                    WHERE process_name = @name COLLATE APP_NAME AND hour_utc >= @since
-                    GROUP BY hour_utc
-                    ORDER BY hour_utc;
-                    """;
                 cmd.Parameters.AddWithValue("@name", processName);
-            }
-            else
-            {
-                cmd.CommandText = $"""
-                    SELECT 'ALL' as process_name, hour_utc, {PcSumColumns}
-                    FROM traffic_hourly
-                    WHERE hour_utc >= @since
-                    GROUP BY hour_utc
-                    ORDER BY hour_utc;
-                    """;
-            }
-            cmd.Parameters.AddWithValue("@since", since);
-
-            return ExecuteStatQuery(cmd);
+            if (processPath is not null)
+                cmd.Parameters.AddWithValue("@path", processPath);
+            return ExecuteStatQuery(cmd, all);
         });
     }
 
@@ -433,7 +590,7 @@ public sealed class TrafficStatsDb : IDisposable
                 TrafficScope.Local => "local_received + local_sent",
                 _ => "bytes_received + bytes_sent"
             };
-            // One row per program and hour, so each hour can be asked about.
+            // Quota rules still select by name, across all executable paths for that name.
             cmd.CommandText = $"""
                 SELECT process_name, hour_utc, {bytes}
                 FROM traffic_hourly
@@ -455,89 +612,66 @@ public sealed class TrafficStatsDb : IDisposable
         });
     }
 
-    public List<TrafficStatEntry> GetDailyStats(string? processName, int days = 30)
-    {
-        return Read<List<TrafficStatEntry>>([], cmd =>
-        {
-            var since = DayKey(_utcNow().AddDays(-days));
+    /// <summary>The 24-hour preset uses the same hours as the hourly chart; longer presets use UTC days.</summary>
+    public List<ProcessTotalEntry> GetTopProcesses(int days = 7, int? limit = null) =>
+        GetTopProcesses(days == 1 ? LastHours(24) : LastDays(days), limit);
 
-            if (processName is not null)
-            {
-                cmd.CommandText = $"""
-                    SELECT MIN(process_name) as process_name, date_utc as period, {SumColumns}
-                    FROM traffic_daily
-                    WHERE process_name = @name COLLATE APP_NAME AND date_utc >= @since
-                    GROUP BY date_utc
-                    ORDER BY date_utc;
-                    """;
-                cmd.Parameters.AddWithValue("@name", processName);
-            }
-            else
-            {
-                cmd.CommandText = $"""
-                    SELECT 'ALL' as process_name, date_utc as period, {PcSumColumns}
-                    FROM traffic_daily
-                    WHERE date_utc >= @since
-                    GROUP BY date_utc
-                    ORDER BY date_utc;
-                    """;
-            }
-            cmd.Parameters.AddWithValue("@since", since);
+    public List<ProcessTotalEntry> GetTopProcesses(DateOnly from, DateOnly to, int? limit = null) =>
+        GetTopProcesses(Days(from, to), limit);
 
-            return ExecuteStatQuery(cmd);
-        });
-    }
-
-    public List<ProcessTotalEntry> GetTopProcesses(int days = 7, int limit = 20)
+    private List<ProcessTotalEntry> GetTopProcesses(Buckets buckets, int? limit)
     {
         return Read<List<ProcessTotalEntry>>([], cmd =>
         {
-            if (days == 1)
-            {
-                // Keep 24h top-apps aligned with GetHourlyStats (last 24 UTC hours, not 2 calendar days).
-                var sinceHour = HourKey(_utcNow().AddHours(-24));
-                cmd.CommandText = $"""
-                    SELECT MIN(process_name) as process_name, {SumColumns}
-                    FROM traffic_hourly
-                    WHERE hour_utc >= @since
-                    GROUP BY process_name COLLATE APP_NAME
-                    ORDER BY SUM(bytes_received) + SUM(bytes_sent) DESC
-                    LIMIT @limit;
-                    """;
-                cmd.Parameters.AddWithValue("@since", sinceHour);
-            }
-            else
-            {
-                var since = DayKey(_utcNow().AddDays(-days));
-                cmd.CommandText = $"""
-                    SELECT MIN(process_name) as process_name, {SumColumns}
-                    FROM traffic_daily
-                    WHERE date_utc >= @since
-                    GROUP BY process_name COLLATE APP_NAME
-                    ORDER BY SUM(bytes_received) + SUM(bytes_sent) DESC
-                    LIMIT @limit;
-                    """;
-                cmd.Parameters.AddWithValue("@since", since);
-            }
-            cmd.Parameters.AddWithValue("@limit", limit);
+            // A known path identifies the executable. Only rows without a path fall back to name.
+            cmd.CommandText = $"""
+                SELECT MIN(process_name), MIN(process_path), {SumColumns}
+                FROM {buckets.Table}
+                WHERE {buckets.Period} BETWEEN @first AND @last
+                GROUP BY process_path COLLATE APP_NAME,
+                    CASE WHEN process_path = '' THEN process_name END COLLATE APP_NAME
+                ORDER BY SUM(bytes_received) + SUM(bytes_sent) + SUM(proxy_received) + SUM(proxy_sent) DESC,
+                    MIN(process_name) COLLATE APP_NAME, MIN(process_path) COLLATE APP_NAME
+                LIMIT @limit;
+                """;
+            cmd.Parameters.AddWithValue("@first", buckets.First);
+            cmd.Parameters.AddWithValue("@last", buckets.Last);
+            cmd.Parameters.AddWithValue("@limit", limit ?? -1);
 
             var results = new List<ProcessTotalEntry>();
             using var reader = cmd.ExecuteReader();
             while (reader.Read())
             {
-                results.Add(new ProcessTotalEntry
+                var row = new ProcessTotalEntry
                 {
                     ProcessName = reader.GetString(0),
-                    TotalBytesReceived = reader.GetInt64(1),
-                    TotalBytesSent = reader.GetInt64(2),
-                    InternetBytesReceived = NullableInt64(reader, 3),
-                    InternetBytesSent = NullableInt64(reader, 4),
-                    LocalBytesReceived = NullableInt64(reader, 5),
-                    LocalBytesSent = NullableInt64(reader, 6)
-                });
+                    ProcessPath = reader.GetString(1),
+                    TotalBytesReceived = reader.GetInt64(2),
+                    TotalBytesSent = reader.GetInt64(3)
+                };
+                ReadSplit(reader, row);
+                results.Add(row);
             }
             return results;
         });
+    }
+
+    internal void ClearHistory()
+    {
+        lock (_dbLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            using var transaction = _connection.BeginTransaction();
+            using var command = _connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                DELETE FROM traffic_hourly;
+                DELETE FROM traffic_daily;
+                DELETE FROM line_speed_daily;
+                """;
+            command.ExecuteNonQuery();
+            transaction.Commit();
+        }
     }
 
     /// <summary>
@@ -574,6 +708,13 @@ public sealed class TrafficStatsDb : IDisposable
                     cmd2.ExecuteNonQuery();
                 }
 
+                // At most 1 MiB at the default page size per cleanup, even after a large
+                // retention change. SQLite does nothing here on files without pointer maps.
+                cmd.CommandText = "PRAGMA incremental_vacuum(256);";
+                cmd.Parameters.Clear();
+                using (var pages = cmd.ExecuteReader())
+                    while (pages.Read()) { } // SQLite steps once per reclaimed page.
+
                 transaction.Commit();
             }
             catch
@@ -582,29 +723,44 @@ public sealed class TrafficStatsDb : IDisposable
                 throw;
             }
 
+            // A history reader can pin the WAL. Don't hold up recording while waiting for
+            // it to finish; SQLite can reset the WAL after the reader releases its snapshot.
             using var checkpoint = _connection.CreateCommand();
-            checkpoint.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+            checkpoint.CommandText = "PRAGMA busy_timeout=0;";
             checkpoint.ExecuteNonQuery();
+            try
+            {
+                checkpoint.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+                checkpoint.ExecuteNonQuery();
+            }
+            finally
+            {
+                checkpoint.CommandText = WriteTimeout;
+                checkpoint.ExecuteNonQuery();
+            }
         }
     }
 
-    private static List<TrafficStatEntry> ExecuteStatQuery(SqliteCommand cmd)
+    private static List<TrafficStatEntry> ExecuteStatQuery(SqliteCommand cmd, bool all)
     {
         var results = new List<TrafficStatEntry>();
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
         {
-            results.Add(new TrafficStatEntry
+            var row = new TrafficStatEntry
             {
                 ProcessName = reader.GetString(0),
                 Period = reader.GetString(1),
                 BytesReceived = reader.GetInt64(2),
-                BytesSent = reader.GetInt64(3),
-                InternetBytesReceived = NullableInt64(reader, 4),
-                InternetBytesSent = NullableInt64(reader, 5),
-                LocalBytesReceived = NullableInt64(reader, 6),
-                LocalBytesSent = NullableInt64(reader, 7)
-            });
+                BytesSent = reader.GetInt64(3)
+            };
+            ReadSplit(reader, row);
+            if (all)
+            {
+                row.RepeatedBytesReceived = reader.GetInt64(13);
+                row.RepeatedBytesSent = reader.GetInt64(14);
+            }
+            results.Add(row);
         }
         return results;
     }
@@ -619,6 +775,8 @@ public sealed class TrafficStatsDb : IDisposable
                 return;
             _disposed = true;
             _reader?.Dispose();
+            _addUsage?.Dispose();
+            _recordSpeed?.Dispose();
             // Out of the pool, so closing it closes traffic.db for real, which checkpoints the WAL.
             SqliteConnection.ClearPool(_connection);
             _connection.Dispose();
@@ -627,8 +785,8 @@ public sealed class TrafficStatsDb : IDisposable
 }
 
 /// <summary>
-/// How a total splits. All four are null when none of it is split, because an older version
-/// counted it. When some of it is, they cover that part, and the rest of the total is in none.
+/// Internet, local and external counts cover only rows with a known split, or are null if
+/// none have one. Client traffic to a local proxy is separate from all three and the total.
 /// </summary>
 public abstract class TrafficSplit
 {
@@ -636,6 +794,11 @@ public abstract class TrafficSplit
     public long? InternetBytesSent { get; set; }
     public long? LocalBytesReceived { get; set; }
     public long? LocalBytesSent { get; set; }
+    public long ProxyBytesReceived { get; set; }
+    public long ProxyBytesSent { get; set; }
+    public bool IsProxy { get; set; }
+    public long? ExternalBytesReceived { get; set; }
+    public long? ExternalBytesSent { get; set; }
 }
 
 public class TrafficStatEntry : TrafficSplit
@@ -644,11 +807,17 @@ public class TrafficStatEntry : TrafficSplit
     public string Period { get; set; } = string.Empty;
     public long BytesReceived { get; set; }
     public long BytesSent { get; set; }
+
+    /// <summary>VPN repeats removed from the all-apps total. Per-app rows already include them.</summary>
+    public long RepeatedBytesReceived { get; set; }
+    public long RepeatedBytesSent { get; set; }
 }
 
 public class ProcessTotalEntry : TrafficSplit
 {
     public string ProcessName { get; set; } = string.Empty;
+    /// <summary>Empty for legacy rows and programs whose path could not be read.</summary>
+    public string ProcessPath { get; set; } = string.Empty;
     public long TotalBytesReceived { get; set; }
     public long TotalBytesSent { get; set; }
 }

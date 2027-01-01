@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text.Json;
+using OpenNetLimit.Core;
 using OpenNetLimit.Core.Models;
 using OpenNetLimit.UI.Services;
 
@@ -96,5 +98,5 @@ internal sealed class HistoryRetentionEditor(Func<string, Task<string?>> send, N
     }
 
     private static string LocalTime(DateTime utc) =>
-        TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), TimeZoneInfo.Local).ToString("g");
+        ClockText.WithDate(DateTime.SpecifyKind(utc, DateTimeKind.Utc).ToLocalTime(), CultureInfo.CurrentCulture);
 }

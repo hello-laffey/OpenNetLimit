@@ -20,5 +20,5 @@ public static class Motion
     /// <summary>Charts divide by this, so "off" is one millisecond and not zero.</summary>
     public static TimeSpan ChartSpeed { get; } = TimeSpan.FromMilliseconds(IsEnabled ? 200 : 1);
 
-    public static bool IsEnabled => SystemParameters.ClientAreaAnimation && !MarketingCapture.IsEnabled;
+    public static bool IsEnabled => SystemParameters.ClientAreaAnimation;
 }

@@ -26,8 +26,7 @@ public sealed class DataFolderAccessTests : IDisposable
         Assert.Empty(Secure());
 
         AssertLocked(Folder);
-        // Made up front, so a manifest put there is never in a folder everyone can read.
-        AssertPrivate(Path.Combine(Folder, "plugins"));
+        Assert.Empty(Directory.GetFileSystemEntries(Folder));
     }
 
     [Fact]
@@ -56,14 +55,16 @@ public sealed class DataFolderAccessTests : IDisposable
         CreateOpenFolder();
         var key = WriteAsStranger("apikey.protected", "planted");
         var paused = WriteAsStranger("paused", "");
+        var api = WriteAsStranger("api-on", "");
         Directory.CreateDirectory(Path.Combine(Folder, "profiles.json"));
         _strangersFiles.Add(Path.Combine(Folder, "profiles.json"));
 
         var warnings = Secure();
 
-        Assert.Equal(3, warnings.Count);
+        Assert.Equal(4, warnings.Count);
         Assert.False(File.Exists(key));
         Assert.False(File.Exists(paused));
+        Assert.False(File.Exists(api));
         Assert.False(Directory.Exists(Path.Combine(Folder, "profiles.json")));
         Assert.Equal("planted", File.ReadAllText(key + ".untrusted"));
         Assert.False(UsersCanWrite(key + ".untrusted"));
@@ -93,7 +94,7 @@ public sealed class DataFolderAccessTests : IDisposable
         // As a version that let everyone read the whole data folder left it, with one manifest that
         // inherits the folder's rights and one moved in with rights of its own.
         Assert.Empty(Secure());
-        var plugins = new DirectoryInfo(Path.Combine(Folder, "plugins"));
+        var plugins = Directory.CreateDirectory(Path.Combine(Folder, "plugins"));
         var readable = plugins.GetAccessControl();
         readable.AddAccessRule(new FileSystemAccessRule(Users, FileSystemRights.ReadAndExecute,
             InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
@@ -107,13 +108,12 @@ public sealed class DataFolderAccessTests : IDisposable
         new FileInfo(moved).SetAccessControl(own);
         var rules = Write("rules.json", "mine");
         Assert.All([inherits, moved, nested], file => Assert.True(UsersCanRead(file)));
-        Assert.True(DataFolderAccess.OthersCanReadIn(plugins.FullName));
+        Assert.True(UsersCanRead(plugins.FullName));
 
         Assert.Empty(Secure());
 
         AssertPrivate(plugins.FullName);
         Assert.All([inherits, moved, nested], file => Assert.False(UsersCanRead(file)));
-        Assert.False(DataFolderAccess.OthersCanReadIn(plugins.FullName));
         Assert.Equal("{}", File.ReadAllText(inherits));
         Assert.Equal("{ }", File.ReadAllText(moved));
         // The rest of the data folder stays readable.
@@ -128,13 +128,11 @@ public sealed class DataFolderAccessTests : IDisposable
         var target = Path.Combine(_root, "elsewhere");
         Directory.CreateDirectory(target);
         AllowWriting(target, Users);
-        Directory.Delete(Path.Combine(Folder, "plugins"));
         CreateJunction(Path.Combine(Folder, "plugins"), target);
 
         Assert.Empty(Secure());
 
         Assert.True(UsersCanRead(target));
-        Assert.True(DataFolderAccess.OthersCanReadIn(target));
         Directory.Delete(Path.Combine(Folder, "plugins"));
     }
 
@@ -153,10 +151,7 @@ public sealed class DataFolderAccessTests : IDisposable
         var warnings = Secure();
 
         Assert.Single(warnings);
-        // A folder of the service's own took its place.
-        Assert.False(File.GetAttributes(link).HasFlag(FileAttributes.ReparsePoint));
-        AssertPrivate(link);
-        Assert.Empty(Directory.GetFileSystemEntries(link));
+        Assert.False(Directory.Exists(link));
         Assert.Equal("keep", File.ReadAllText(Path.Combine(target, "keep.txt")));
         Assert.True(UsersCanWrite(target));
     }
@@ -223,7 +218,7 @@ public sealed class DataFolderAccessTests : IDisposable
 
         Assert.Single(state.Warnings);
         AssertLocked(Folder);
-        Assert.Equal(["plugins"], Directory.GetFileSystemEntries(Folder).Select(Path.GetFileName));
+        Assert.Empty(Directory.GetFileSystemEntries(Folder));
         Assert.Equal("theirs", File.ReadAllText(Path.Combine(Folder + ".untrusted", "theirs.txt")));
     }
 

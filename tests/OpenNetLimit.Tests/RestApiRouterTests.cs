@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Microsoft.Extensions.Logging.Abstractions;
 using OpenNetLimit.Core.Interfaces;
 using OpenNetLimit.Core.IPC;
 using OpenNetLimit.Core.Models;
@@ -8,8 +7,6 @@ using OpenNetLimit.Engine.Rules;
 using OpenNetLimit.Service.API;
 using OpenNetLimit.Service.Control;
 using OpenNetLimit.Service.Geo;
-using OpenNetLimit.Service.Plugins;
-using OpenNetLimit.Service.Security;
 using OpenNetLimit.Service.Storage;
 using Xunit;
 
@@ -130,21 +127,38 @@ public class RestApiRouterTests
         Assert.Contains("engine control unavailable", response.Body);
     }
 
-    [Fact]
-    public async Task RemoteRead_RequiresConfiguredApiKey()
+    [Theory]
+    [InlineData("GET", "/api/v1/status", null)]
+    [InlineData("GET", "/health", "secret")]
+    [InlineData("POST", "/api/v1/rules", "secret")]
+    public async Task NonLoopbackRequestsAreForbiddenEvenWithAValidKey(string method, string path, string? key)
     {
-        var (_, _, router) = CreateRouter();
+        var (_, rules, router) = CreateRouter("secret");
 
-        var response = await router.HandleAsync(new RestApiRequest(
-            "GET",
-            "/api/v1/status",
-            string.Empty,
-            string.Empty,
-            IsLoopback: false,
-            ApiKey: null));
+        var response = await router.HandleAsync(new RestApiRequest(method, path, "", """{"processName":"steam"}""",
+            IsLoopback: false, ApiKey: key));
 
         Assert.Equal(403, response.StatusCode);
-        Assert.Contains("api key not configured", response.Body);
+        Assert.Empty(rules.GetAllRules());
+    }
+
+    [Theory]
+    [InlineData("POST", "/api/v1/rules")]
+    [InlineData("POST", "/api/v1/engine/resume")]
+    [InlineData("GET", "/api/v1/backup")]
+    [InlineData("POST", "/api/v1/restore")]
+    [InlineData("PUT", "/api/v1/pc-limit")]
+    public async Task MonitorOnly_RefusesEnforcementAndIncompleteBackups(string method, string path)
+    {
+        var (_, rules, router) = CreateRouter("secret", configure: state => state.MonitorOnly = true);
+
+        var response = await router.HandleAsync(new RestApiRequest(method, path, "", """{"processName":"steam"}""",
+            IsLoopback: true, ApiKey: "secret"));
+
+        Assert.Equal(409, response.StatusCode);
+        using var result = JsonDocument.Parse(response.Body);
+        Assert.Equal(ControlPlaneState.MonitorOnlyRefusal, result.RootElement.GetProperty("error").GetString());
+        Assert.Empty(rules.GetAllRules());
     }
 
     [Fact]
@@ -374,6 +388,57 @@ public class RestApiRouterTests
     }
 
     [Fact]
+    public async Task Stats_RankAndFilterByPathAndInclusiveUtcDate()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"onl_test_{Guid.NewGuid()}.db");
+        try
+        {
+            var now = new DateTime(2026, 12, 24, 10, 30, 0, DateTimeKind.Utc);
+            using var stats = new TrafficStatsDb(dbPath, () => now);
+            const string path = @"D:\A & B\sync.exe";
+            stats.RecordUsage(new TrafficUsageDelta
+            {
+                Timestamp = now,
+                Processes = [new ProcessUsageDelta(1, "sync", 1111, 0, ProcessPath: path),
+                    new ProcessUsageDelta(2, "sync", 2222, 0, ProcessPath: @"D:\Other\sync.exe")]
+            });
+            stats.RecordUsage(new TrafficUsageDelta
+            {
+                Timestamp = now.AddDays(-1),
+                Processes = [new ProcessUsageDelta(1, "sync", 3333, 0, ProcessPath: path)]
+            });
+            var (_, _, router) = CreateRouter(stats: stats);
+            Task<RestApiResponse> Get(string report, string query) => router.HandleAsync(new RestApiRequest(
+                "GET", "/api/v1/stats/" + report, query, string.Empty, IsLoopback: true, ApiKey: null));
+
+            const string day = "from=2026-12-23&to=2026-12-23";
+            var filter = "processPath=" + Uri.EscapeDataString(path);
+            var hourly = await Get("hourly", filter + "&hours=1");
+            Assert.Equal(200, hourly.StatusCode);
+            Assert.Contains("\"bytesReceived\":1111,", hourly.Body);
+            var daily = await Get("daily", filter + "&" + day + "&format=csv");
+            Assert.Equal(200, daily.StatusCode);
+            Assert.Equal("text/csv; charset=utf-8", daily.ContentType);
+            Assert.Contains("sync,2026-12-23,3333,0,", daily.Body);
+            Assert.DoesNotContain("2026-12-24", daily.Body);
+            var top = await Get("top", day + "&limit=1");
+            Assert.Equal(200, top.StatusCode);
+            using var ranking = JsonDocument.Parse(top.Body);
+            var app = Assert.Single(ranking.RootElement.EnumerateArray());
+            Assert.Equal(path, app.GetProperty("processPath").GetString());
+            Assert.Equal(3333, app.GetProperty("totalBytesReceived").GetInt64());
+            Assert.Equal(400, (await Get("top", day + "&days=7")).StatusCode);
+            Assert.Equal(400, (await Get("top", "limit=-1")).StatusCode);
+            Assert.Equal(400, (await Get("daily", "from=2026-02-30&to=2026-03-01")).StatusCode);
+        }
+        finally
+        {
+            foreach (var suffix in new[] { "", "-wal", "-shm" })
+                try { File.Delete(dbPath + suffix); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
     public async Task HourlyStats_ForANameWithExe_ReturnThatAppsHistory()
     {
         var dbPath = Path.Combine(Path.GetTempPath(), $"onl_test_{Guid.NewGuid()}.db");
@@ -532,41 +597,6 @@ public class RestApiRouterTests
             ApiKey: null));
 
         Assert.Equal(503, response.StatusCode);
-    }
-
-    [Fact]
-    public async Task Verification_RequiresKeyEvenOnLoopback()
-    {
-        var (_, _, router) = CreateRouter();
-
-        var response = await router.HandleAsync(new RestApiRequest(
-            "GET",
-            "/api/v1/verification",
-            "?path=C%3A%5CTools%5Capp.exe",
-            string.Empty,
-            IsLoopback: true,
-            ApiKey: null));
-
-        Assert.Equal(403, response.StatusCode);
-    }
-
-    [Fact]
-    public async Task Verification_WithKeyReturnsVerifierResult()
-    {
-        var verifier = new StubVerifier();
-        var (_, _, router) = CreateRouter("secret", verifier);
-
-        var response = await router.HandleAsync(new RestApiRequest(
-            "GET",
-            "/api/v1/verification",
-            "?path=C%3A%5CTools%5Capp.exe",
-            string.Empty,
-            IsLoopback: true,
-            ApiKey: "secret"));
-
-        Assert.Equal(200, response.StatusCode);
-        Assert.Equal(@"C:\Tools\app.exe", verifier.LastPath);
-        Assert.Contains("\"status\":4", response.Body);
     }
 
     [Fact]
@@ -798,30 +828,21 @@ public class RestApiRouterTests
         Assert.Contains("engine control unavailable", response.Body);
     }
 
-    [Fact]
-    public void Options_RemoteModeKeepsWildcardListenerPrefix()
+    [Theory]
+    [InlineData("http://+:47719/")]
+    [InlineData("http://*:47719/")]
+    [InlineData("http://0.0.0.0:47719/")]
+    [InlineData("http://[::]:47719/")]
+    [InlineData("https://192.168.1.20:47719/")]
+    [InlineData("http://127.0.0.1.example.com:47719/")]
+    [InlineData("http://example.com@localhost:47719/")]
+    public void Options_NeverListenOnNonLoopbackOrAmbiguousPrefixes(string prefix)
     {
-        var options = RestApiOptions.Create(
-            "http://+:47719/",
-            apiKey: "secret",
-            remoteRequested: true,
-            disabled: false);
-
-        Assert.True(options.RemoteEnabled);
-        Assert.Contains("http://+:47719/", options.Urls);
-    }
-
-    [Fact]
-    public void Options_WithoutRemoteKeyFallsBackToLoopback()
-    {
-        var options = RestApiOptions.Create(
-            "http://+:47719/",
-            apiKey: null,
-            remoteRequested: true,
-            disabled: false);
-
-        Assert.False(options.RemoteEnabled);
+        var options = RestApiOptions.Create(prefix, savedKey: "secret");
         Assert.Equal(RestApiOptions.DefaultUrl, Assert.Single(options.Urls));
+
+        var mixed = RestApiOptions.Create($"{prefix};http://localhost:50123", savedKey: "secret");
+        Assert.Equal("http://localhost:50123/", Assert.Single(mixed.Urls));
     }
 
     [Fact]
@@ -872,7 +893,6 @@ public class RestApiRouterTests
 
     internal static (ITrafficMonitor Monitor, RuleEngine Rules, RestApiRouter Router) CreateRouter(
         string? apiKey = null,
-        IProcessVerifier? verifier = null,
         IGeoIpResolver? geoIpResolver = null,
         TrafficStatsDb? stats = null,
         Func<bool, CancellationToken, Task<DiagnosticInfo>>? pause = null,
@@ -914,31 +934,10 @@ public class RestApiRouterTests
             alertTracker,
             controlPlane,
             options,
-            verifier ?? new StubVerifier(),
-            geoIpResolver ?? new StubGeoIpResolver(),
-            new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance)));
+            geoIpResolver ?? LocalMmdbGeoIpResolverTests.Disabled));
     }
 
-    internal sealed class StubVerifier : IProcessVerifier
-    {
-        public string? LastPath { get; private set; }
-
-        public Task<ProcessVerificationInfo> VerifyFileAsync(string processPath, CancellationToken ct = default)
-        {
-            LastPath = processPath;
-            return Task.FromResult(new ProcessVerificationInfo
-            {
-                ProcessPath = processPath,
-                Sha256 = "abc",
-                Status = ProcessVerificationStatus.Clean,
-                Harmless = 1
-            });
-        }
-
-        public IReadOnlyList<ProcessVerificationInfo> GetCachedResults() => [];
-    }
-
-    internal sealed class StubGeoIpResolver : IGeoIpResolver
+    private sealed class StubGeoIpResolver : IGeoIpResolver
     {
         public string? LastIp { get; private set; }
 

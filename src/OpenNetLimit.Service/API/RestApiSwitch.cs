@@ -1,16 +1,14 @@
 namespace OpenNetLimit.Service.API;
 
 /// <summary>
-/// Whether the REST API listens, for <c>onl api on|off</c> and Settings. The API runs on HTTP.sys
-/// inside a service with full control of the PC, so it can be turned off for anyone who only uses
-/// the app and <c>onl</c>, which go over the local pipe. Off is saved, so it stays off after a
-/// restart, and OPENNETLIMIT_API_DISABLED keeps it off whatever's saved.
+/// The REST API listens only after an explicit opt-in via <c>onl api on</c> or Settings.
+/// OPENNETLIMIT_API_DISABLED keeps it off whatever's saved.
 /// </summary>
 public sealed class RestApiSwitch
 {
-    private readonly string _offMarker;
+    private readonly string _onMarker;
     private readonly object _lock = new();
-    private bool _savedOff;
+    private bool _savedOn;
 
     /// <summary>Cancelled once the API is turned off; a new one each time it's turned on.</summary>
     private CancellationTokenSource _whileOn = new();
@@ -18,13 +16,14 @@ public sealed class RestApiSwitch
     /// <summary>Done while it's on; a new one waits each time it's turned off.</summary>
     private TaskCompletionSource _turnedOn = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    /// <param name="offMarker">The file that says it was turned off, in the service's data folder.</param>
+    /// <param name="onMarker">The opt-in file in the service's data folder.</param>
     /// <param name="offByEnvironment">OPENNETLIMIT_API_DISABLED is set.</param>
-    public RestApiSwitch(string offMarker, bool offByEnvironment)
+    /// <param name="mayLoad">Rejects markers planted by another account before the folder was secured.</param>
+    public RestApiSwitch(string onMarker, bool offByEnvironment, Func<string, bool> mayLoad)
     {
-        _offMarker = offMarker;
+        _onMarker = onMarker;
         OffByEnvironment = offByEnvironment;
-        _savedOff = File.Exists(offMarker);
+        _savedOn = File.Exists(onMarker) && mayLoad(onMarker);
         if (On)
             _turnedOn.SetResult();
         else
@@ -39,7 +38,7 @@ public sealed class RestApiSwitch
         get
         {
             lock (_lock)
-                return !OffByEnvironment && !_savedOff;
+                return !OffByEnvironment && _savedOn;
         }
     }
 
@@ -70,25 +69,25 @@ public sealed class RestApiSwitch
     {
         lock (_lock)
         {
-            bool wasOn = !OffByEnvironment && !_savedOff;
+            bool wasOn = !OffByEnvironment && _savedOn;
             try
             {
-                if (on && File.Exists(_offMarker))
+                if (on && (!_savedOn || !File.Exists(_onMarker)))
                 {
-                    File.SetAttributes(_offMarker, FileAttributes.Normal);
-                    File.Delete(_offMarker);
+                    Directory.CreateDirectory(Path.GetDirectoryName(_onMarker)!);
+                    using var marker = File.Open(_onMarker, FileMode.CreateNew, FileAccess.Write);
                 }
-                else if (!on)
+                else if (!on && File.Exists(_onMarker))
                 {
-                    Directory.CreateDirectory(Path.GetDirectoryName(_offMarker)!);
-                    File.WriteAllText(_offMarker, DateTime.UtcNow.ToString("O"));
+                    File.SetAttributes(_onMarker, FileAttributes.Normal);
+                    File.Delete(_onMarker);
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 throw new InvalidOperationException($"couldn't save that: {ex.Message}", ex);
             }
-            _savedOff = !on;
+            _savedOn = on;
             bool isOn = !OffByEnvironment && on;
             if (isOn && !wasOn)
             {

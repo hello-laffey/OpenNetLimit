@@ -90,6 +90,75 @@ public class TrafficStatsDbTests : IDisposable
     }
 
     [Fact]
+    public void Purge_ReturnsSpaceInSteps_EvenAfterTheOldRowsAreGone()
+    {
+        WithDbAt(new DateTime(2026, 12, 24, 10, 30, 0, DateTimeKind.Utc), (db, path) =>
+        {
+            db.RecordUsage(At("2026-12-24T10:00", "kept"));
+            using var raw = new SqliteConnection($"Data Source={path};Pooling=False");
+            raw.Open();
+            using var cmd = raw.CreateCommand();
+            // One overflow page per path, enough that a single cleanup must leave some free.
+            cmd.CommandText = """
+                WITH RECURSIVE apps(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM apps WHERE id < 400)
+                INSERT INTO traffic_hourly (process_name, process_path, hour_utc, bytes_received)
+                SELECT 'old', printf('%0*d', (SELECT page_size FROM pragma_page_size), id), '2025-01-01T00', 10
+                FROM apps;
+                PRAGMA wal_checkpoint(TRUNCATE);
+                """;
+            cmd.ExecuteNonQuery();
+            var original = new FileInfo(path).Length;
+
+            db.PurgeOlderThan(HistoryRetention.Default);
+            var first = new FileInfo(path).Length;
+            Assert.True(first < original);
+            Assert.Equal(["2026-12-24T10"], Periods(path, "traffic_hourly", "hour_utc"));
+
+            db.PurgeOlderThan(HistoryRetention.Default);
+            Assert.True(new FileInfo(path).Length < first);
+            Assert.Equal(1000, Assert.Single(db.GetHourlyStats("kept")).BytesReceived);
+            Assert.Equal(1000, Assert.Single(db.GetDailyStats("kept")).BytesReceived);
+        });
+    }
+
+    [Fact]
+    public void Purge_OnAnOlderDatabase_ReleasesTheWalAndReusesFreePagesWithoutRebuilding()
+    {
+        _db.Dispose();
+        File.Delete(_dbPath);
+        using var raw = new SqliteConnection($"Data Source={_dbPath};Pooling=False");
+        raw.Open();
+        using var cmd = raw.CreateCommand();
+        cmd.CommandText = """
+            PRAGMA auto_vacuum=NONE;
+            CREATE TABLE line_speed_daily (date_utc TEXT NOT NULL PRIMARY KEY,
+                highest_received INTEGER NOT NULL, highest_sent INTEGER NOT NULL);
+            INSERT INTO line_speed_daily VALUES ('2026-12-24', 12345, 100);
+            """;
+        cmd.ExecuteNonQuery();
+        var now = new DateTime(2026, 12, 24, 10, 30, 0, DateTimeKind.Utc);
+        using var db = new TrafficStatsDb(_dbPath, () => now);
+        TrafficUsageDelta Batch(DateTime at) => new()
+        {
+            Timestamp = at,
+            Processes = [.. Enumerable.Range(1, 300).Select(i =>
+                new ProcessUsageDelta((uint)i, $"process-name-{i}", 100, 10))]
+        };
+        db.RecordUsage(Batch(now.AddDays(-100)));
+        Assert.True(new FileInfo(_dbPath + "-wal").Length > 0);
+        db.PurgeOlderThan(HistoryRetention.Default);
+
+        Assert.Equal(0, new FileInfo(_dbPath + "-wal").Length);
+        Assert.Equal(12345, db.SuggestPcLimit().HighestDownloadBytesPerSecond);
+        cmd.CommandText = "PRAGMA freelist_count;";
+        var free = (long)cmd.ExecuteScalar()!;
+        Assert.True(free > 0);
+        db.RecordUsage(Batch(now));
+        Assert.True((long)cmd.ExecuteScalar()! < free);
+        Assert.Equal(30000, Assert.Single(db.GetHourlyStats(null)).BytesReceived);
+    }
+
+    [Fact]
     public void Purge_LeavesDailyTotalsThatAreKeptForGood()
     {
         WithDbAt(new DateTime(2036, 12, 24, 10, 30, 0, DateTimeKind.Utc), (db, path) =>
@@ -147,7 +216,8 @@ public class TrafficStatsDbTests : IDisposable
             })]);
             db.PurgeOlderThan(new HistoryRetention { HourlyDays = 30, DailyDays = 365 });
 
-            Assert.Equal(366, db.GetDailyStats(null, 365).Count);
+            Assert.Equal(365, db.GetDailyStats(null, 365).Count);
+            Assert.Equal(366, db.GetDailyStats(null, 366).Count);
             Assert.Equal(200, db.GetTopProcesses(365, 1000).Count);
             db.Dispose();
             size = new FileInfo(path).Length;
@@ -221,12 +291,16 @@ public class TrafficStatsDbTests : IDisposable
             var hours = db.GetHourlyStats("robocopy", 5);
             Assert.Equal([(700, null, null), (1000, 100, 900)],
                 hours.Select(h => (h.BytesReceived, h.InternetBytesReceived, h.LocalBytesReceived)));
+            Assert.Null(hours[0].ExternalBytesReceived);
+            Assert.Null(hours[0].ExternalBytesSent);
             // The day of the update holds both, so none of it is split.
             var day = Assert.Single(db.GetDailyStats("robocopy", 1));
             Assert.Equal((1700, null, null), (day.BytesReceived, day.InternetBytesReceived, day.LocalBytesReceived));
+            Assert.Null(day.ExternalBytesReceived);
             var top = Assert.Single(db.GetTopProcesses(days: 1));
             Assert.Equal((1700, 170, 100, 50, 900, 50), (top.TotalBytesReceived, top.TotalBytesSent,
                 top.InternetBytesReceived, top.InternetBytesSent, top.LocalBytesReceived, top.LocalBytesSent));
+            Assert.Equal((100, 50), (top.ExternalBytesReceived, top.ExternalBytesSent));
 
             Assert.Equal(150, db.GetUsageSince(now, _ => true, TrafficScope.Internet));
             Assert.Null(db.GetUsageSince(now.AddHours(-1), _ => true, TrafficScope.Internet));
@@ -279,27 +353,6 @@ public class TrafficStatsDbTests : IDisposable
         }
     }
 
-    [Theory]
-    [InlineData("0.5", 0.5)]
-    [InlineData("0,5", 0.5)]
-    [InlineData("1.5", 1.5)]
-    [InlineData("500", 168)]
-    [InlineData("soon", 12)]
-    [InlineData(null, 12)]
-    public void CacheHours_ReadTheSameOnAGermanPc(string? value, double hours)
-    {
-        var before = CultureInfo.CurrentCulture;
-        CultureInfo.CurrentCulture = new CultureInfo("de-DE");
-        try
-        {
-            Assert.Equal(TimeSpan.FromHours(hours), OpenNetLimit.Core.EnvHelper.CacheHours(value, 12));
-        }
-        finally
-        {
-            CultureInfo.CurrentCulture = before;
-        }
-    }
-
     [Fact]
     public void RecordUsage_StoresHourlyData()
     {
@@ -321,6 +374,49 @@ public class TrafficStatsDbTests : IDisposable
         Assert.Single(stats);
         Assert.Equal(3000, stats[0].BytesReceived);
         Assert.Equal(1500, stats[0].BytesSent);
+    }
+
+    [Fact]
+    public void Batch_KeepsExactCountersPerPathAndHour_AndBothDailySpeedPeaks()
+    {
+        var now = new DateTime(2026, 12, 24, 10, 30, 0, DateTimeKind.Utc);
+        WithDbAt(now, (db, _) =>
+        {
+            const long large = 9_007_199_254_740_993;
+            db.RecordUsage([
+                new TrafficUsageDelta
+                {
+                    Timestamp = now, LineDownloadBytesPerSecond = 500,
+                    Processes =
+                    [
+                        new ProcessUsageDelta(1, "sync", large, 40, 10, 2, 20, 3),
+                        new ProcessUsageDelta(2, "sync", 10, 7, 1, 1, 3, 2, ProcessPath: ""),
+                        new ProcessUsageDelta(3, "sync", 50, 5, ProcessPath: @"D:\sync.exe")
+                    ]
+                },
+                new TrafficUsageDelta
+                {
+                    Timestamp = now.AddMinutes(1), LineUploadBytesPerSecond = 90,
+                    Processes = [new ProcessUsageDelta(4, "sync", 30, 8, 7, 2, 1, 1)]
+                },
+                new TrafficUsageDelta { Timestamp = now.AddDays(-100), LineDownloadBytesPerSecond = 800 },
+                At("2026-12-24T09:59", "sync"),
+                new TrafficUsageDelta { Timestamp = now, LineDownloadBytesPerSecond = 20, LineUploadBytesPerSecond = 70 }
+            ]);
+
+            var hours = db.GetHourlyStats("sync", processPath: "");
+            Assert.Equal([1000L, large + 40], hours.Select(h => h.BytesReceived));
+            Assert.Equal((55, 18, 5), (hours[1].BytesSent, hours[1].LocalBytesReceived, hours[1].LocalBytesSent));
+            Assert.Equal(50, Assert.Single(db.GetHourlyStats(null, processPath: @"D:\sync.exe")).BytesReceived);
+            var pc = Assert.Single(db.GetDailyStats(null));
+            Assert.Equal((large + 1066, 154), (pc.BytesReceived, pc.BytesSent));
+            Assert.Equal((large + 1048, 149), (pc.InternetBytesReceived, pc.InternetBytesSent));
+            Assert.Equal(800, db.SuggestPcLimit().HighestDownloadBytesPerSecond);
+
+            db.PurgeOlderThan(HistoryRetention.Default);
+            var speeds = db.SuggestPcLimit();
+            Assert.Equal((500, 90), (speeds.HighestDownloadBytesPerSecond, speeds.HighestUploadBytesPerSecond));
+        });
     }
 
     [Fact]
@@ -362,12 +458,245 @@ public class TrafficStatsDbTests : IDisposable
         foreach (var all in new[] { Assert.Single(_db.GetHourlyStats(null, 1)), Assert.Single(_db.GetDailyStats(null, 1)) })
         {
             Assert.Equal((2180, 218), (all.BytesReceived, all.BytesSent));
+            Assert.Equal((2000, 200), (all.RepeatedBytesReceived, all.RepeatedBytesSent));
+            Assert.Equal((2100, 210), (all.ExternalBytesReceived, all.ExternalBytesSent));
             Assert.Equal((2100, 210, 80, 8),
                 (all.InternetBytesReceived, all.InternetBytesSent, all.LocalBytesReceived, all.LocalBytesSent));
         }
         Assert.Equal([("vpn", 2100), ("chrome", 2000), ("robocopy", 80)],
             _db.GetTopProcesses(days: 1).Select(app => (app.ProcessName, app.TotalBytesReceived)));
-        Assert.Equal(2000, Assert.Single(_db.GetHourlyStats("chrome", 1)).BytesReceived);
+        var client = Assert.Single(_db.GetHourlyStats("chrome", 1));
+        Assert.Equal(2000, client.BytesReceived);
+        Assert.Equal(0, client.RepeatedBytesReceived);
+        Assert.Equal(0, client.ExternalBytesReceived);
+    }
+
+    [Fact]
+    public void NameAndPathHistory_StaySeparateAcrossFailedWritesAndMixedCase()
+    {
+        var now = new DateTime(2026, 12, 24, 10, 30, 0, DateTimeKind.Utc);
+        WithDbAt(now, (db, _) =>
+        {
+            const string first = @"C:\同步\sync.exe";
+            const string second = @"D:\Tools\sync.exe";
+            var unsaved = new UnsavedHistory();
+            unsaved.Add(new TrafficUsageDelta
+            {
+                Timestamp = now,
+                Processes =
+                [
+                    new ProcessUsageDelta(1, "sync", 100, 10, RepeatedBytesReceived: 20, ProcessPath: first),
+                    new ProcessUsageDelta(2, "sync", 400, 40, LocalBytesReceived: 80, ProcessPath: second),
+                    new ProcessUsageDelta(3, "sync", 50, 5)
+                ]
+            });
+            unsaved.Add(new TrafficUsageDelta
+            {
+                Timestamp = now,
+                Processes = [new ProcessUsageDelta(4, "sync", 10, 1, RepeatedBytesReceived: 5, ProcessPath: first)]
+            });
+            var interval = Assert.Single(unsaved.ByHour());
+            Assert.Equal(535, interval.TotalBytesReceived);
+            db.RecordUsage(interval);
+            db.RecordUsage(new TrafficUsageDelta
+            {
+                Timestamp = now,
+                Processes = [new ProcessUsageDelta(5, "Sync", 90, 9, ProcessPath: first.ToUpperInvariant())]
+            });
+
+            foreach (var top in new[] { db.GetTopProcesses(1), db.GetTopProcesses(7) })
+            {
+                Assert.Equal([400L, 200L, 50L], top.Select(row => row.TotalBytesReceived));
+                Assert.Equal([40L, 20L, 5L], top.Select(row => row.TotalBytesSent));
+                Assert.Equal(second, top[0].ProcessPath);
+                Assert.Equal(first, top[1].ProcessPath, ignoreCase: true);
+                Assert.Equal("", top[2].ProcessPath);
+            }
+            Assert.Equal(650, Assert.Single(db.GetHourlyStats("SYNC")).BytesReceived);
+            Assert.Equal(650, Assert.Single(db.GetDailyStats("sync")).BytesReceived);
+            Assert.Equal(200, Assert.Single(db.GetHourlyStats(null, processPath: first)).BytesReceived);
+            Assert.Equal(80, Assert.Single(db.GetDailyStats(null, processPath: second.ToLowerInvariant())).LocalBytesReceived);
+            Assert.Equal(50, Assert.Single(db.GetDailyStats("sync", processPath: "")).BytesReceived);
+            Assert.Equal(625, Assert.Single(db.GetDailyStats(null)).BytesReceived);
+            Assert.Equal(715, db.GetUsageSince(now, name => name.Equals("sync", StringComparison.OrdinalIgnoreCase)));
+        });
+    }
+
+    [Fact]
+    public void PresetsIncludeExactlyTheirUtcBuckets_AndCustomDatesIncludeBothEnds()
+    {
+        WithDbAt(new DateTime(2026, 12, 24, 10, 30, 0, DateTimeKind.Utc), (db, _) =>
+        {
+            db.RecordUsage([
+                At("2026-12-17T23:59", "app"), At("2026-12-18T00:00", "app"),
+                At("2026-12-23T10:59", "app"), At("2026-12-23T11:00", "app"),
+                At("2026-12-24T10:00", "app"), At("2026-12-24T11:00", "app"),
+                At("2026-12-25T00:00", "app")]);
+
+            Assert.Equal(["2026-12-23T11", "2026-12-24T10"], db.GetHourlyStats(null, 24).Select(row => row.Period));
+            Assert.Equal(2000, Assert.Single(db.GetTopProcesses(1)).TotalBytesReceived);
+            Assert.Equal(["2026-12-18", "2026-12-23", "2026-12-24"], db.GetDailyStats(null, 7).Select(row => row.Period));
+            Assert.Equal(5000, Assert.Single(db.GetTopProcesses(7)).TotalBytesReceived);
+
+            var from = new DateOnly(2026, 12, 18);
+            var to = new DateOnly(2026, 12, 23);
+            Assert.Equal(["2026-12-18", "2026-12-23"], db.GetDailyStats(null, from, to).Select(row => row.Period));
+            Assert.Equal(3000, Assert.Single(db.GetTopProcesses(from, to)).TotalBytesReceived);
+            Assert.Equal(1000, Assert.Single(db.GetTopProcesses(from, from)).TotalBytesReceived);
+        });
+    }
+
+    [Fact]
+    public void UpgradingNameOnlyHistory_PreservesLocalAndVpnCountersWithoutGuessingAPath()
+    {
+        _db.Dispose();
+        using (var raw = new SqliteConnection($"Data Source={_dbPath};Pooling=False"))
+        {
+            raw.Open();
+            using var create = raw.CreateCommand();
+            foreach (var (table, period, value) in new[]
+            {
+                ("traffic_hourly", "hour_utc", "2026-12-24T10"), ("traffic_daily", "date_utc", "2026-12-24")
+            })
+            {
+                create.CommandText = $"""
+                    DROP TABLE {table};
+                    CREATE TABLE {table} (process_name TEXT NOT NULL, {period} TEXT NOT NULL,
+                        bytes_received INTEGER NOT NULL, bytes_sent INTEGER NOT NULL, local_received INTEGER, local_sent INTEGER,
+                        repeated_received INTEGER NOT NULL, repeated_sent INTEGER NOT NULL, PRIMARY KEY (process_name, {period}));
+                    INSERT INTO {table} VALUES ('sync', '{value}', 1000, 100, 500, 50, 200, 20);
+                    """;
+                create.ExecuteNonQuery();
+            }
+        }
+        var now = new DateTime(2026, 12, 24, 10, 30, 0, DateTimeKind.Utc);
+        using (var upgraded = new TrafficStatsDb(_dbPath, () => now))
+        {
+            upgraded.RecordUsage(new TrafficUsageDelta
+            {
+                Timestamp = now,
+                Processes = [new ProcessUsageDelta(1, "sync", 10, 1, ProcessPath: @"D:\sync.exe")]
+            });
+        }
+        using var reopened = new TrafficStatsDb(_dbPath, () => now);
+        foreach (var all in new[] { Assert.Single(reopened.GetHourlyStats(null)), Assert.Single(reopened.GetDailyStats(null)) })
+        {
+            Assert.Equal((810, 81), (all.BytesReceived, all.BytesSent));
+            Assert.Equal((310, 31, 500, 50),
+                (all.InternetBytesReceived, all.InternetBytesSent, all.LocalBytesReceived, all.LocalBytesSent));
+        }
+        Assert.Equal(1010, Assert.Single(reopened.GetDailyStats("sync")).BytesReceived);
+        Assert.Equal([("", 1000L), (@"D:\sync.exe", 10L)],
+            reopened.GetTopProcesses().Select(row => (row.ProcessPath, row.TotalBytesReceived)));
+    }
+
+    [Fact]
+    public void PathHistoryBeforeProxyAccounting_StillSplitsVpnTrafficAndAcceptsProxyDeltasAfterUpgrade()
+    {
+        _db.Dispose();
+        using (var raw = new SqliteConnection($"Data Source={_dbPath};Pooling=False"))
+        {
+            raw.Open();
+            using var create = raw.CreateCommand();
+            foreach (var (table, period, value) in new[]
+            {
+                ("traffic_hourly", "hour_utc", "2026-12-24T10"), ("traffic_daily", "date_utc", "2026-12-24")
+            })
+            {
+                create.CommandText = $"""
+                    DROP TABLE {table};
+                    CREATE TABLE {table} (process_name TEXT NOT NULL, process_path TEXT NOT NULL DEFAULT '',
+                        {period} TEXT NOT NULL, bytes_received INTEGER NOT NULL, bytes_sent INTEGER NOT NULL,
+                        local_received INTEGER, local_sent INTEGER, repeated_received INTEGER NOT NULL, repeated_sent INTEGER NOT NULL,
+                        PRIMARY KEY ({period}, process_name, process_path)) WITHOUT ROWID;
+                    INSERT INTO {table} VALUES ('sync', 'D:\sync.exe', '{value}', 1000, 100, 500, 50, 200, 20);
+                    """;
+                create.ExecuteNonQuery();
+            }
+        }
+
+        var now = new DateTime(2026, 12, 24, 10, 30, 0, DateTimeKind.Utc);
+        using (var upgraded = new TrafficStatsDb(_dbPath, () => now))
+        {
+            var original = Assert.Single(upgraded.GetTopProcesses());
+            Assert.Equal((0, 0, false), (original.ProxyBytesReceived, original.ProxyBytesSent, original.IsProxy));
+            upgraded.RecordUsage(new TrafficUsageDelta
+            {
+                Timestamp = now,
+                Processes =
+                [
+                    new ProcessUsageDelta(1, "sync", 0, 0, ProcessPath: @"D:\sync.exe", ProxyBytesReceived: 70, ProxyBytesSent: 7),
+                    new ProcessUsageDelta(2, "relay", 75, 8, IsProxy: true)
+                ]
+            });
+            upgraded.RecordUsage(new TrafficUsageDelta { Timestamp = now, Processes = [new ProcessUsageDelta(3, "relay", 5, 1)] });
+        }
+        using var db = new TrafficStatsDb(_dbPath, () => now);
+        foreach (var rows in new[] { db.GetTopProcesses(1), db.GetTopProcesses(7) })
+        {
+            var sync = Assert.Single(rows, row => row.ProcessPath == @"D:\sync.exe");
+            Assert.Equal((1000, 100), (sync.TotalBytesReceived, sync.TotalBytesSent));
+            Assert.Equal((500, 50), (sync.InternetBytesReceived, sync.InternetBytesSent));
+            Assert.Equal((300, 30), (sync.ExternalBytesReceived, sync.ExternalBytesSent));
+            Assert.Equal((70, 7), (sync.ProxyBytesReceived, sync.ProxyBytesSent));
+            var relay = Assert.Single(rows, row => row.ProcessName == "relay");
+            Assert.True(relay.IsProxy);
+            Assert.Equal((80, 9), (relay.ExternalBytesReceived, relay.ExternalBytesSent));
+        }
+    }
+
+    [Fact]
+    public void ProxyOnlyClients_RankByUsageWithoutAddingToLineOrQuotas_AcrossUtcMonthEnd()
+    {
+        var now = new DateTime(2027, 1, 1, 0, 15, 0, DateTimeKind.Utc);
+        WithDbAt(now, (db, _) =>
+        {
+            const string path = @"D:\Turbo.exe";
+            var yesterday = now.AddHours(-1);
+            db.RecordUsage([
+                new TrafficUsageDelta
+                {
+                    Timestamp = yesterday,
+                    Processes =
+                    [
+                        new ProcessUsageDelta(1, "turbo", 0, 0, ProcessPath: path, ProxyBytesReceived: 1000),
+                        new ProcessUsageDelta(2, "turbo", 0, 0, ProcessPath: path, ProxyBytesSent: 120),
+                        new ProcessUsageDelta(3, "turbo", 0, 0, ProxyBytesReceived: 15),
+                        new ProcessUsageDelta(4, "relay", 900, 95, IsProxy: true)
+                    ]
+                },
+                new TrafficUsageDelta
+                {
+                    Timestamp = now,
+                    Processes = [new ProcessUsageDelta(5, "Turbo", 0, 0, ProcessPath: path.ToLowerInvariant(), ProxyBytesSent: 40)]
+                }
+            ]);
+
+            var client = Assert.Single(db.GetTopProcesses(1, limit: 1));
+            Assert.Equal(path, client.ProcessPath, ignoreCase: true);
+            Assert.Equal((0, 0), (client.TotalBytesReceived, client.TotalBytesSent));
+            Assert.Equal((1000, 160), (client.ProxyBytesReceived, client.ProxyBytesSent));
+            Assert.Equal((0, 0), (client.ExternalBytesReceived, client.ExternalBytesSent));
+            Assert.False(client.IsProxy);
+            Assert.Equal([120L, 40L], db.GetHourlyStats(null, processPath: path).Select(row => row.ProxyBytesSent));
+            Assert.Equal([995L, 0L], db.GetHourlyStats(null).Select(row => row.BytesReceived + row.BytesSent));
+
+            var first = new DateOnly(2026, 12, 1);
+            var last = new DateOnly(2026, 12, 31);
+            var month = db.GetTopProcesses(first, last);
+            Assert.Equal([1000L, 0L, 15L], month.Select(row => row.ProxyBytesReceived));
+            Assert.Equal(120, month[0].ProxyBytesSent);
+            Assert.Equal("", month[2].ProcessPath);
+            var pc = Assert.Single(db.GetDailyStats(null, first, last));
+            Assert.Equal((900, 95), (pc.BytesReceived, pc.BytesSent));
+            Assert.Equal((900, 95), (pc.ExternalBytesReceived, pc.ExternalBytesSent));
+            Assert.Equal((1015, 120), (pc.ProxyBytesReceived, pc.ProxyBytesSent));
+            Assert.True(Assert.Single(db.GetDailyStats("relay", first, last)).IsProxy);
+            Assert.Equal(15, Assert.Single(db.GetDailyStats("turbo", first, last, "")).ProxyBytesReceived);
+            Assert.Equal(995, db.GetUsageSince(yesterday, _ => true));
+            Assert.Equal(0, db.GetUsageSince(yesterday, name => name != "relay", TrafficScope.Internet));
+            Assert.Equal(0, db.GetUsageSince(yesterday, _ => true, TrafficScope.Local));
+        });
     }
 
     [Fact]

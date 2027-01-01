@@ -240,7 +240,7 @@ public sealed class DialogLayoutTests
         Assert.Equal(until, dialog.ComputeActiveUntil());
     });
 
-    /// <summary>The box was too narrow for the date, so "Keep current (until 12/23/2026 1:35 AM)" lost its end.</summary>
+    /// <summary>The duration box should fit both the localized date and the 24-hour time.</summary>
     [Theory]
     [InlineData("en")]
     [InlineData("es")]
@@ -263,7 +263,7 @@ public sealed class DialogLayoutTests
 
             box.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
 
-            Assert.Contains("10:58", ((ComboBoxItem)box.SelectedItem).Content.ToString());
+            Assert.Contains("12/28/2026 22:58", ((ComboBoxItem)box.SelectedItem).Content.ToString());
             Assert.True(shown > 200, $"The box wasn't laid out: {shown}.");
             Assert.True(box.DesiredSize.Width <= shown + 0.5, $"The box is {shown} wide and needs {box.DesiredSize.Width}.");
         }
@@ -328,17 +328,12 @@ public sealed class DialogLayoutTests
     });
 
     [Theory]
-    [InlineData(true, false, false, true)]
-    [InlineData(false, false, false, false)]
-    [InlineData(true, true, false, false)]
-    [InlineData(true, false, true, false)]
-    public void TheSetupWizard_NeverHoldsUpAPowerWatchBeingHandedOver(bool firstRun, bool minimized, bool powerWatch, bool opens)
+    [InlineData(true, false, true)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, false)]
+    public void TheSetupWizard_OpensOnlyOnAVisibleFirstRun(bool firstRun, bool minimized, bool opens)
     {
-        var watch = powerWatch
-            ? new PowerWatchHandOver(new TransferPowerWatchConfig("steam", PowerWatchAction.Sleep, 1024, TimeSpan.FromMinutes(5)), Armed: true)
-            : null;
-
-        Assert.Equal(opens, App.OpensWizard(firstRun, minimized, watch));
+        Assert.Equal(opens, App.OpensWizard(firstRun, minimized));
     }
 
     [Fact]
@@ -445,9 +440,42 @@ public sealed class DialogLayoutTests
     });
 
     [Fact]
+    public void TheSpeedWindow_DistinguishesIdleFromDisconnectedAndDropsOldTrends() => InEnglish(() =>
+    {
+        using var vm = new MainViewModel(false, true, connect: false);
+        var window = new SpeedWindow(vm);
+        try
+        {
+            // Read the formatted runs directly, including the initial value before the first layout.
+            static string Reading(TextBlock text) =>
+                new System.Windows.Documents.TextRange(text.ContentStart, text.ContentEnd).Text;
+
+            Assert.Equal("—", Reading(window.DownloadText));
+            vm.ApplyEngineStatus(new DiagnosticInfo { Running = true }, announceUnload: false);
+            vm.ApplySnapshot(new TrafficSnapshot(), 1, ratesOnly: true);
+            Assert.Equal("0 B/s", Reading(window.DownloadText));
+            vm.ApplySnapshot(new TrafficSnapshot
+            {
+                TotalDownloadBytesPerSecond = 10_000, InternetDownloadBytesPerSecond = 2048,
+                TotalUploadBytesPerSecond = 5_000, InternetUploadBytesPerSecond = 0
+            }, 2, ratesOnly: true);
+            Assert.Equal("2.0 KB/s", Reading(window.DownloadText));
+            Assert.Equal("0 B/s", Reading(window.UploadText));
+            Assert.True(window.DownloadLine.Data.Bounds.Height > window.UploadLine.Data.Bounds.Height);
+            vm.OnDisconnected();
+            Assert.Equal("—", Reading(window.DownloadText));
+            Assert.Equal("—", Reading(window.UploadText));
+            Assert.Null(window.DownloadLine.Data);
+            Assert.Null(window.UploadLine.Data);
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
     public void TheSpeedWindow_StaysOnTopWithoutTakingFocus_FollowsTheUnits_AndOpensWhereItWasLeft() => InEnglish(() =>
     {
-        using var vm = new MainViewModel { IsAdmin = true };
+        using var vm = new MainViewModel(false, false, connect: false) { IsAdmin = true };
+        vm.ApplyEngineStatus(new DiagnosticInfo { Running = true }, announceUnload: false);
         vm.ApplySpeeds(new TrafficSnapshot { TotalDownloadBytesPerSecond = 2_500_000, TotalUploadBytesPerSecond = 125_000 });
         var window = new SpeedWindow(vm);
         try
@@ -495,15 +523,34 @@ public sealed class DialogLayoutTests
     [InlineData("ko")]
     public void TheExitQuestion_HasRoomForAllItsButtons(string language) => InLanguage(language, () =>
     {
-        foreach (var dialog in new[] { ChoiceDialog.ForAskMode(), ChoiceDialog.ForPowerWatch() })
+        var dialog = ChoiceDialog.ForAskMode();
+        LayOut(dialog);
+        var buttons = (FrameworkElement)dialog.CancelButton.Parent;
+        var footer = (Border)buttons.Parent;
+
+        Assert.True(dialog.TrayButton.ActualWidth > 50, "The buttons weren't laid out.");
+        var left = dialog.CancelButton.TranslatePoint(default, footer).X;
+        Assert.True(left >= footer.Padding.Left - 0.5, $"The first button starts at {left}, outside the {footer.Padding.Left} padding.");
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ServiceInstallation_OffersThePortableDriverChoice_ButEnterCancels(bool monitorOnly) => InEnglish(() =>
+    {
+        var dialog = ChoiceDialog.ForInstallService(monitorOnly);
+        try
         {
             LayOut(dialog);
-            var buttons = (FrameworkElement)dialog.CancelButton.Parent;
-            var footer = (Border)buttons.Parent;
-
-            Assert.True(dialog.TrayButton.ActualWidth > 50, "The buttons weren't laid out.");
-            var left = dialog.CancelButton.TranslatePoint(default, footer).X;
-            Assert.True(left >= footer.Padding.Left - 0.5, $"The first button starts at {left}, outside the {footer.Padding.Left} padding.");
+            Assert.True(dialog.MonitorOnlyOption.ActualHeight > 0);
+            Assert.Equal(monitorOnly, dialog.MonitorOnlyOption.IsChecked);
+            Assert.Contains("WinDivert", AutomationProperties.GetName(dialog.MonitorOnlyOption));
+            Assert.True(dialog.CancelButton.IsDefault);
+            Assert.False(dialog.ConfirmButton.IsDefault);
+        }
+        finally
+        {
+            dialog.Close();
         }
     });
 
@@ -516,6 +563,9 @@ public sealed class DialogLayoutTests
 
         wizard.BtnNext.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         wizard.BtnNext.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        // While the second Next click is unwinding it must not cancel the dialog.
+        Assert.False(wizard.BtnNext.IsCancel);
+        wizard.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
         Assert.Equal(Visibility.Hidden, wizard.BtnSkip.Visibility);
         Assert.True(wizard.BtnNext.IsCancel);
 
@@ -579,10 +629,13 @@ public sealed class DialogLayoutTests
         yield return SetLimitDialog.ForWindowsDownloads(null);
         yield return new SettingsDialog(new UiPreferencesData(), startMinimized: false, diagnostics: null);
         yield return new AlertEditorDialog(null, _ => Task.FromResult<string?>(null));
-        yield return new PowerWatchDialog("steam");
         yield return new ProfileNameDialog();
         yield return ChoiceDialog.ForAskMode();
-        yield return ChoiceDialog.ForPowerWatch();
+        yield return ChoiceDialog.ForAskModeFromTray();
+        yield return ChoiceDialog.ForInstallService(monitorOnly: true);
+        yield return ChoiceDialog.ForUninstallService();
+        yield return ChoiceDialog.ForEnableService();
+        yield return ChoiceDialog.ForStorageChange();
         yield return new SetupWizard();
         using var vm = new MainViewModel { IsAdmin = true };
         ShowPrompts(vm, Prompt("first"), Prompt("second"));

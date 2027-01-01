@@ -35,6 +35,22 @@ public sealed class NoticeViewModelTests
         notice.Dismiss();
     });
 
+    [Fact]
+    public void PassiveMonitoring_AllowsOnlyAlertChangesForAdministrators() => WpfApp.Run(() =>
+    {
+        using var vm = new MainViewModel { IsAdmin = true };
+        vm.ApplyEngineStatus(new DiagnosticInfo { Running = true, MonitorOnly = true }, announceUnload: false);
+        Assert.False(vm.CanEditPcLimit);
+        Assert.False(vm.RulesViewModel.CanEdit);
+        Assert.True(vm.RulesViewModel.CanEditAlerts);
+        Assert.Equal(LocalizationManager.Text("Mode_MonitorOnly"), vm.PauseResumeDisplay);
+        vm.IsAdmin = false;
+        Assert.False(vm.RulesViewModel.CanEditAlerts);
+        vm.IsAdmin = true;
+        vm.ApplyEngineStatus(new DiagnosticInfo { Running = true }, announceUnload: false);
+        Assert.True(vm.RulesViewModel.CanEdit);
+        Assert.True(vm.CanEditPcLimit);
+    });
     private static readonly ServiceProblem RulesNotSaved =
         ServiceProblem.Of(ServiceProblemKinds.Change, @"C:\ProgramData\OpenNetLimit\rules.json", "The disk is full.");
 
@@ -308,9 +324,7 @@ public sealed class NoticeViewModelTests
         foreach (var (dialog, canHide) in new[]
         {
             (ChoiceDialog.ForAskMode(), true),
-            (ChoiceDialog.ForPowerWatch(), true),
-            (ChoiceDialog.ForAskModeFromTray(), false),
-            (ChoiceDialog.ForPowerWatchFromTray(), false)
+            (ChoiceDialog.ForAskModeFromTray(), false)
         })
         {
             var tray = Assert.IsType<Button>(dialog.FindName("TrayButton"));

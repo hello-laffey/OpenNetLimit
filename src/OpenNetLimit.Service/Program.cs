@@ -8,15 +8,38 @@ using OpenNetLimit.Service.API;
 using OpenNetLimit.Service.Control;
 using OpenNetLimit.Service.Geo;
 using OpenNetLimit.Service.IPC;
-using OpenNetLimit.Service.Plugins;
-using OpenNetLimit.Service.Security;
 using OpenNetLimit.Service.Storage;
+
+var portable = EngineLifetime.TakePortableFlag(ref args);
+if (portable && (!Console.IsInputRedirected || !EngineWorker.IsRunningAsAdmin()))
+    return 1;
+
+// Acquire before touching shared state. A previous UI may still be flushing its last sample.
+using var engineMutex = new Mutex(false, @"Global\OpenNetLimit.Engine");
+if (!EngineLifetime.Acquire(engineMutex, TimeSpan.FromSeconds(8)))
+    return 2;
+
+if (args is ["--relocate-data", var destination])
+{
+    try { return StorageMigration.Run(destination); }
+    finally { engineMutex.ReleaseMutex(); }
+}
+if (OpenNetLimit.Core.DataLocation.Root is { } configured)
+{
+    // Do not recreate a missing volume, follow junctions, or silently start with an empty C: store.
+    StorageMigration.CheckDirectory(configured);
+    if (Path.Exists(EngineWorker.DefaultDataDir))
+        StorageMigration.CheckDirectory(EngineWorker.DefaultDataDir);
+}
 
 // Before anything reads the folder: the saved API key and the country database are looked up
 // while the services are put together.
 var dataFolder = DataFolderAccess.Secure(EngineWorker.DefaultDataDir);
 
+var monitorOnly = MonitorWorker.Requested(ref args, Environment.GetEnvironmentVariable("OPENNETLIMIT_MONITOR_ONLY"));
 var builder = Host.CreateApplicationBuilder(args);
+if (portable)
+    builder.Logging.ClearProviders(); // No Windows event source or service registration.
 
 builder.Logging.AddSimpleConsole(options =>
 {
@@ -24,21 +47,27 @@ builder.Logging.AddSimpleConsole(options =>
     options.SingleLine = true;
 });
 
-builder.Logging.AddEventLog(settings =>
+if (!portable)
 {
-    settings.SourceName = "OpenNetLimit";
-    settings.LogName = "Application";
-});
+    builder.Logging.AddEventLog(settings =>
+    {
+        settings.SourceName = "OpenNetLimit";
+        settings.LogName = "Application";
+    });
+    builder.Services.AddWindowsService(options => options.ServiceName = "OpenNetLimit");
+}
 
 builder.Services.AddSingleton<IFlowTracker, FlowTracker>();
 builder.Services.AddSingleton<IRateLimiter, ProcessRateLimiter>();
 builder.Services.AddSingleton<IServiceHosts, ServiceHosts>();
 builder.Services.AddSingleton<IProcessFamilies, ProcessFamilies>();
 builder.Services.AddSingleton<INetworkWatcher, NetworkWatcher>();
-builder.Services.AddSingleton<ITrafficMonitor>(services => TrafficMonitor.ForService(
-    services.GetRequiredService<IRateLimiter>(), services.GetRequiredService<IServiceHosts>(),
-    services.GetRequiredService<IFlowTracker>(), services.GetRequiredService<IRuleEngine>(),
-    services.GetRequiredService<IProcessFamilies>()));
+builder.Services.AddSingleton<ITrafficMonitor>(services => monitorOnly
+    ? EtwNetworkMonitor.CreateTrafficMonitor(services.GetRequiredService<IServiceHosts>())
+    : TrafficMonitor.ForService(
+        services.GetRequiredService<IRateLimiter>(), services.GetRequiredService<IServiceHosts>(),
+        services.GetRequiredService<IFlowTracker>(), services.GetRequiredService<IRuleEngine>(),
+        services.GetRequiredService<IProcessFamilies>()));
 builder.Services.AddSingleton<AuthenticodeSignerCache>();
 builder.Services.AddSingleton<IRuleEngine>(services =>
 {
@@ -69,37 +98,27 @@ builder.Services.AddSingleton<IPacketInterceptor>(services =>
 });
 builder.Services.AddSingleton<BandwidthAlertTracker>();
 builder.Services.AddSingleton(RestApiOptions.FromEnvironment());
-builder.Services.AddSingleton(services => new RestApiSwitch(Path.Combine(EngineWorker.DefaultDataDir, "api-off"),
-    offByEnvironment: !services.GetRequiredService<RestApiOptions>().Enabled));
-builder.Services.AddSingleton(VirusTotalOptions.FromEnvironment());
-builder.Services.AddSingleton(GeoIpOptions.FromEnvironment());
-builder.Services.AddSingleton(PluginOptions.FromEnvironment());
+builder.Services.AddSingleton(services => new RestApiSwitch(Path.Combine(EngineWorker.DefaultDataDir, "api-on"),
+    services.GetRequiredService<RestApiOptions>().OffByEnvironment, dataFolder.MayLoad));
+builder.Services.AddSingleton(services => new LocalMmdbGeoIpResolver(
+    GeoIpOptions.ResolveDatabasePath(Environment.GetEnvironmentVariable("OPENNETLIMIT_GEOIP_DB"), EngineWorker.DefaultDataDir),
+    services.GetRequiredService<ILogger<LocalMmdbGeoIpResolver>>()));
+builder.Services.AddSingleton<IGeoIpResolver>(services => services.GetRequiredService<LocalMmdbGeoIpResolver>());
 builder.Services.AddSingleton(services =>
 {
     var rest = services.GetRequiredService<RestApiOptions>();
-    var vt = services.GetRequiredService<VirusTotalOptions>();
-    var geo = services.GetRequiredService<GeoIpOptions>();
+    var geo = services.GetRequiredService<LocalMmdbGeoIpResolver>();
     var restSwitch = services.GetRequiredService<RestApiSwitch>();
     return new ControlPlaneState
     {
         ApiKeys = new ApiKeySettings(rest),
         RestApi = restSwitch,
-        VirusTotalKeys = new VirusTotalKeySettings(vt),
         MayLoadStateFile = dataFolder.MayLoad,
         IntegrationStatusStamper = diag =>
         {
-            vt.Describe(diag);
-            var geoResolver = services.GetRequiredService<IGeoIpResolver>();
-            if (geoResolver is LocalMmdbGeoIpResolver mmdb)
-            {
-                diag.GeoIpEnabled = mmdb.IsLoaded;
-                diag.GeoIpSource = mmdb.IsLoaded ? "Offline (MMDB)" : "Offline (MMDB error)";
-            }
-            else
-            {
-                diag.GeoIpEnabled = geo.Enabled;
-                diag.GeoIpSource = geo.Enabled ? "FreeIPAPI" : null;
-            }
+            diag.Portable = portable;
+            diag.GeoIpEnabled = geo.IsLoaded;
+            diag.GeoIpSource = geo.DatabasePath is null ? null : geo.IsLoaded ? "Offline (MMDB)" : "Offline (MMDB error)";
             diag.ApiKeyConfigured = !string.IsNullOrWhiteSpace(rest.ApiKey);
             diag.RestApiOn = restSwitch.On;
             diag.RestApiOffByEnvironment = restSwitch.OffByEnvironment;
@@ -108,23 +127,19 @@ builder.Services.AddSingleton(services =>
 });
 builder.Services.AddSingleton<PipeServer>();
 builder.Services.AddSingleton<RestApiRouter>();
-builder.Services.AddSingleton<IProcessVerifier, VirusTotalVerifier>();
-builder.Services.AddSingleton<IGeoIpResolver>(services =>
-    GeoIpOptions.CreateResolver(
-        services.GetRequiredService<GeoIpOptions>(),
-        services.GetRequiredService<ILoggerFactory>()));
-builder.Services.AddSingleton<PluginManager>();
-// EngineWorker must stay first: it loads the saved rules in StartAsync, and the host starts
-// the REST API only after that returns.
-builder.Services.AddHostedService<EngineWorker>();
+// Load the worker's saved state before the REST API can accept requests.
+MonitorWorker.Register(builder.Services, monitorOnly);
 builder.Services.AddHostedService<RestApiServer>();
 
-builder.Services.AddWindowsService(options =>
-{
-    options.ServiceName = "OpenNetLimit";
-});
-
 var host = builder.Build();
+if (portable)
+{
+    var lifetime = host.Services.GetRequiredService<IHostApplicationLifetime>();
+    lifetime.ApplicationStarted.Register(() =>
+    {
+        _ = EngineLifetime.WatchOwnerAsync(Console.OpenStandardInput(), lifetime.StopApplication);
+    });
+}
 System.Diagnostics.Trace.Listeners.Add(new LoggerTraceListener(
     host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("OpenNetLimit.Engine")));
 if (dataFolder.Warnings.Count > 0)
@@ -133,4 +148,6 @@ if (dataFolder.Warnings.Count > 0)
     foreach (var warning in dataFolder.Warnings)
         dataFolderLog.LogWarning("{Warning}", warning);
 }
-host.Run();
+try { host.Run(); }
+finally { engineMutex.ReleaseMutex(); }
+return 0;

@@ -10,7 +10,6 @@ using OpenNetLimit.Engine.Rules;
 using OpenNetLimit.Service.API;
 using OpenNetLimit.Service.Control;
 using OpenNetLimit.Service.IPC;
-using OpenNetLimit.Service.Plugins;
 using OpenNetLimit.Service.Storage;
 using OpenNetLimit.UI.Services;
 using OpenNetLimit.UI.ViewModels;
@@ -386,13 +385,12 @@ public sealed class RuleStandingTests
     public void WhenText_GivesTheDayOrTheDateOnlyWhenItsNeeded()
     {
         var culture = CultureInfo.GetCultureInfo("en-US");
-        string When(int day, int hour) => RuleStandings.WhenText(new DateTime(2026, 12, day, hour, 0, 0), WednesdayEvening, culture)
-            .Replace('\u202F', ' ');
+        string When(int day, int hour) => RuleStandings.WhenText(new DateTime(2026, 12, day, hour, 0, 0), WednesdayEvening, culture);
 
-        Assert.Equal("10:00 PM", When(16, 22));
-        Assert.Equal("Thu 9:00 AM", When(17, 9));
-        Assert.Equal("Wed 9:00 AM", When(23, 9));
-        Assert.Equal("12/24/2026 9:00 AM", When(24, 9));
+        Assert.Equal("22:00", When(16, 22));
+        Assert.Equal("Thu 09:00", When(17, 9));
+        Assert.Equal("Wed 09:00", When(23, 9));
+        Assert.Equal("12/24/2026 09:00", When(24, 9));
     }
 
     private static async Task<RulesViewModel> ShowAsync(params BandwidthRule[] rules)
@@ -492,8 +490,7 @@ public sealed class RuleStandingTests
 
         var reply = await router.HandleAsync(new RestApiRequest("GET", "/api/v1/rules/explain", "?process=Chrome.exe", string.Empty, IsLoopback: true, ApiKey: null));
         var server = new PipeServer(monitor, rules, new BandwidthAlertTracker(monitor), new ControlPlaneState(),
-            new RestApiRouterTests.StubVerifier(), new RestApiRouterTests.StubGeoIpResolver(),
-            new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance), NullLogger<PipeServer>.Instance);
+            LocalMmdbGeoIpResolverTests.Disabled, NullLogger<PipeServer>.Instance);
         var piped = await server.ProcessCommandAsync("EXPLAIN_RULES", "Chrome.exe", CancellationToken.None);
 
         Assert.Equal(200, reply.StatusCode);
@@ -527,8 +524,7 @@ public sealed class RuleStandingTests
         var status = new DiagnosticInfo { Paused = true };
         var controlPlane = new ControlPlaneState { DiagnosticProvider = () => status };
         var server = new PipeServer(monitor, rules, new BandwidthAlertTracker(monitor), controlPlane,
-            new RestApiRouterTests.StubVerifier(), new RestApiRouterTests.StubGeoIpResolver(),
-            new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance), NullLogger<PipeServer>.Instance);
+            LocalMmdbGeoIpResolverTests.Disabled, NullLogger<PipeServer>.Instance);
         var vm = new MainViewModel();
 
         var paused = await server.ProcessCommandAsync("EXPLAIN_RULES", "chrome", CancellationToken.None);

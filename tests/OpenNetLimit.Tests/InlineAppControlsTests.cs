@@ -887,6 +887,7 @@ public sealed class InlineAppControlsTests
             var window = new MainWindow();
             try
             {
+                window.RealtimeTab.IsSelected = true;
                 var viewModel = Assert.IsType<MainViewModel>(window.DataContext);
                 var app = new ProcessViewModel { ProcessId = 7, ProcessName = "steam" };
                 viewModel.Processes.Add(app);
@@ -921,6 +922,7 @@ public sealed class InlineAppControlsTests
             var window = new MainWindow();
             try
             {
+                window.RealtimeTab.IsSelected = true;
                 var viewModel = Assert.IsType<MainViewModel>(window.DataContext);
                 var app = new ProcessViewModel { ProcessId = 7, ProcessName = "steam" };
                 viewModel.Processes.Add(app);

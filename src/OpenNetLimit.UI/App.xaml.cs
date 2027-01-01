@@ -2,10 +2,8 @@ using System.Diagnostics;
 using System.Security.Principal;
 using System.Threading;
 using System.Windows;
-using System.Windows.Interop;
 using System.Windows.Threading;
 using OpenNetLimit.UI.Services;
-using OpenNetLimit.UI.ViewModels;
 
 namespace OpenNetLimit.UI;
 
@@ -52,15 +50,13 @@ public partial class App : System.Windows.Application
         LocalizationManager.CultureChanged += ApplyFlowDirectionToOpenWindows;
         ThemeManager.FollowHighContrast();
 
-        if (!MarketingCapture.IsEnabled && !TryAcquireSingleInstance())
+        if (!TryAcquireSingleInstance())
         {
             Shutdown(0);
             return;
         }
 
-        if (MarketingCapture.IsEnabled)
-            System.Windows.Media.RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
-        else if (SettingsCarry.FromArguments(e.Args) is { } carry)
+        if (SettingsCarry.FromArguments(e.Args) is { } carry)
         {
             // Restarted as administrator: before any setting is read.
             carry.CopyInto(UiPaths.SettingsDirectory);
@@ -69,80 +65,13 @@ public partial class App : System.Windows.Application
         }
 
         LocalizationManager.ApplySavedCulture();
-        if (MarketingCapture.IsEnabled)
-        {
-            DisplayUnits.SetUseBitsPerSecond(false);
-            ThemeManager.ApplyTheme(MarketingCapture.IsLightTheme ? AppTheme.Light : AppTheme.Dark);
-        }
-        else
-        {
-            var preferences = UiPreferences.Load();
-            DisplayUnits.SetUseBitsPerSecond(preferences.UseBitsPerSecond);
-            TextScale.Set(TextScale.For(preferences));
-            ThemeManager.ApplySavedTheme();
-        }
+        var preferences = UiPreferences.Load();
+        DisplayUnits.SetUseBitsPerSecond(preferences.UseBitsPerSecond);
+        TextScale.Set(TextScale.For(preferences));
+        ThemeManager.ApplySavedTheme();
 
-        if (MarketingCapture.IsEnabled)
-        {
-            switch (MarketingCapture.BaseView)
-            {
-                case "setup":
-                    new SetupWizard().Show();
-                    return;
-                case "limit":
-                    // The name as the app list shows it, which is what the live dialog gets.
-                    new SetLimitDialog { ProcessName = "steam" }.Show();
-                    return;
-                case "settings":
-                    new SettingsDialog(
-                        new UiPreferencesData { CloseToTray = true, UseBitsPerSecond = false },
-                        startMinimized: true,
-                        diagnostics: MarketingFixtures.DiagnosticsFixture,
-                        autoPauseConfig: MarketingFixtures.AutoPauseFixture,
-                        canEditAutoPause: true,
-                        history: MarketingFixtures.HistoryRetentionFixture,
-                        canEditHistory: true,
-                        meteredNetworks: MarketingFixtures.MeteredNetworksFixture,
-                        canEditMetered: true,
-                        backUp: _ => Task.FromResult<string?>(null),
-                        canRestore: true).Show();
-                    return;
-                case "rule-editor":
-                    new RuleEditorDialog(
-                        MarketingFixtures.SampleRuleFixture,
-                        _ => Task.FromResult<string?>(null),
-                        MarketingFixtures.NetworkStateFixture,
-                        ["Default", "Gaming", "Work"]).Show();
-                    return;
-                case "alert-editor":
-                    new AlertEditorDialog(
-                        MarketingFixtures.SampleAlertFixture,
-                        _ => Task.FromResult<string?>(null)).Show();
-                    return;
-                case "power-watch":
-                    new PowerWatchDialog("steam", MarketingFixtures.SamplePowerWatchFixture).Show();
-                    return;
-                case "ask-prompt":
-                {
-                    var vm = new MainViewModel();
-                    vm.AskMode.ApplyMarketingFixture(MarketingFixtures.SampleAskPrompts);
-                    var promptWindow = new AskPromptWindow(vm)
-                    {
-                        WindowStartupLocation = WindowStartupLocation.CenterScreen,
-                        Topmost = false
-                    };
-                    promptWindow.Closed += (_, _) => vm.Dispose();
-                    promptWindow.Show();
-                    return;
-                }
-            }
-        }
-
-        bool startMinimized = !MarketingCapture.IsEnabled && UiPreferences.HasMinimizedArg(e.Args);
-
-        var powerWatch = PowerWatchHandOver.FromArguments(e.Args);
-
-        if (!MarketingCapture.IsEnabled && OpensWizard(SetupWizard.IsFirstRun, startMinimized, powerWatch))
+        bool startMinimized = UiPreferences.HasMinimizedArg(e.Args);
+        if (OpensWizard(SetupWizard.IsFirstRun, startMinimized) && !e.Args.Contains("--continue-startup"))
         {
             // The wizard is the only window while it's open. Under the default
             // OnLastWindowClose mode, closing it (Finish, Skip or X) shut the app down
@@ -155,24 +84,18 @@ public partial class App : System.Windows.Application
                 return;
         }
 
-        var mainWindow = new MainWindow();
+        var connectOnly = e.Args.Contains("--connect-only", StringComparer.OrdinalIgnoreCase)
+            || Environment.GetEnvironmentVariable("OPENNETLIMIT_CONNECT_ONLY") == "1";
+        var mainWindow = new MainWindow(!connectOnly, startMinimized);
         MainWindow = mainWindow;
-        if (powerWatch is not null)
-            mainWindow.TakeOverPowerWatch(powerWatch);
         ShutdownMode = ShutdownMode.OnMainWindowClose;
         if (!startMinimized)
             mainWindow.Show();
-        mainWindow.ReopenSpeedWindow();
+        mainWindow.ApplySpeedWindows(preferences);
         _started = true;
     }
 
-    /// <summary>
-    /// Whether the setup wizard comes first. Not with a power watch to take over: restarting as
-    /// another administrator is a first run for that account, and the watch would stand still, with
-    /// the old window already gone, until someone closed the wizard. It opens next time instead.
-    /// </summary>
-    internal static bool OpensWizard(bool isFirstRun, bool startMinimized, PowerWatchHandOver? powerWatch) =>
-        isFirstRun && !startMinimized && powerWatch is null;
+    internal static bool OpensWizard(bool isFirstRun, bool startMinimized) => isFirstRun && !startMinimized;
 
     private void HookExceptionHandlers()
     {
@@ -193,9 +116,6 @@ public partial class App : System.Windows.Application
     {
         _lastLogged = e.Exception;
         var logPath = CrashLog.Write("Unhandled UI dispatcher exception", e.Exception);
-        if (MarketingCapture.IsEnabled)
-            return;
-
         ShowError(e.Exception, logPath, _started ? "Crash_Message" : "Crash_Startup");
         // Before the main window is up there's nothing to carry on with, and a process with no
         // window would keep holding the single-instance mutex, so every later launch would only
@@ -233,7 +153,8 @@ public partial class App : System.Windows.Application
                     _exitRequested = true;
                     (MainWindow as MainWindow)?.RequestForceClose();
                     Shutdown();
-                }));
+                }),
+                prefix: UiPaths.InstancePrefix);
             return _singleInstance is not null;
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or System.IO.IOException or WaitHandleCannotBeOpenedException)

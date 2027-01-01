@@ -339,10 +339,7 @@ public sealed partial class SpeedTextTests
             + $"or say the unit, like 20Mbps or 2.5MB/s{Environment.NewLine}", error.ToString());
     }
 
-    /// <summary>
-    /// The message for a refused speed has to show what would work. The one for the power watch
-    /// named "1,048,576 KB/s" as the most it takes, and refused exactly that.
-    /// </summary>
+    /// <summary>The message for a refused speed has to show what would work.</summary>
     [Theory]
     [InlineData("Inline_BadNumber", Bytes)]
     [InlineData("Inline_BadNumberBits", Bits)]
@@ -352,8 +349,6 @@ public sealed partial class SpeedTextTests
     [InlineData("RuleEditor_NeedThrottleBits", Bits)]
     [InlineData("AlertEditor_NeedThreshold", Bytes)]
     [InlineData("AlertEditor_NeedThresholdBits", Bits)]
-    [InlineData("PowerWatch_BadThreshold", Bytes)]
-    [InlineData("PowerWatch_BadThresholdBits", Bits)]
     public void EverySpeedARefusalNames_IsOneTheBoxTakes(string key, RateDisplayUnit unit) => InEveryLanguage(language =>
     {
         var text = LocalizationManager.Text(key);
@@ -365,25 +360,6 @@ public sealed partial class SpeedTextTests
         Assert.All(named, s => Assert.True(SpeedText.TryParse(s, unit, out _), $"{language}: {s} in \"{text}\""));
     });
 
-    /// <summary>
-    /// The power watch's upper end is named in a unit that keeps it short, since "1048576" is hard
-    /// to read and "1,048,576" is a number the box refuses. The watch still takes that end.
-    /// </summary>
-    [Theory]
-    [InlineData("PowerWatch_BadThreshold", Bytes)]
-    [InlineData("PowerWatch_BadThresholdBits", Bits)]
-    public void ThePowerWatchRefusal_NamesAShortUpperEndItTakes(string key, RateDisplayUnit unit) => InEveryLanguage(language =>
-    {
-        var text = LocalizationManager.Text(key);
-        var named = SpeedsIn().Matches(text).Select(m => m.Value).ToList();
-        Assert.All(named, s => Assert.True(s.TakeWhile(c => c != ' ').Count(char.IsAsciiDigit) <= 4, $"{language}: {s} in \"{text}\""));
-
-        var largest = named.Select(s => SpeedText.TryParse(s, unit, out var speed) ? speed.BytesPerSecond : 0).Max();
-        long units = largest / (unit == Bits ? DisplayUnits.BytesPerKilobit : DisplayUnits.BytesPerKilobyte);
-        Assert.True(units >= 1_000_000, $"{language}: the top of the range is {units} in \"{text}\"");
-        Assert.True(TransferPowerWatchConfig.TryValidate(units, 3, unit, out _), $"{language}: {units} in \"{text}\"");
-    });
-
     [System.Text.RegularExpressions.GeneratedRegex(@"\d+(?:[.,]\d+)*(?: [KMG](?:B/s|bps))?")]
     private static partial System.Text.RegularExpressions.Regex SpeedsIn();
 
@@ -391,7 +367,6 @@ public sealed partial class SpeedTextTests
     public void Dialogs_ShowTheSpeedInTheOtherUnit_AndDropTheLabelItDoesntNeed() => InKilobytes(() =>
     {
         var limit = SetLimitDialog.ForApp("steam", null);
-        var watch = new PowerWatchDialog("steam");
         BandwidthRule? savedRule = null;
         var rule = new RuleEditorDialog(null, edited => { savedRule = edited; return Task.FromResult<string?>(null); });
         var alert = new AlertEditorDialog(null, _ => Task.FromResult<string?>(null));
@@ -433,19 +408,11 @@ public sealed partial class SpeedTextTests
             alert.ThresholdBox.Text = "1 MB/s";
             Assert.Equal($"= {ByteFormatting.FormatRate(1024 * 1024, Bits)}", alert.ThresholdOtherText.Text);
 
-            watch.ThresholdBox.Text = "2 Mbps";
-            Assert.Equal($"= {ByteFormatting.FormatRate(250_000, Bytes)}", watch.ThresholdOtherText.Text);
-            Assert.True(watch.TryBuildConfig(out var config, out _, out _));
-            Assert.Equal(250_000, config!.ThresholdBytesPerSecond);
-            watch.ThresholdBox.Text = "";
-            Assert.False(watch.TryBuildConfig(out _, out var errorKey, out _));
-            Assert.Equal("PowerWatch_BadThreshold", errorKey);
             Assert.Null(savedRule);
         }
         finally
         {
             limit.Close();
-            watch.Close();
             rule.Close();
             alert.Close();
         }
@@ -455,7 +422,7 @@ public sealed partial class SpeedTextTests
     public void TheAskPrompt_ShowsTheSpeedInTheOtherUnit() => InKilobytes(() =>
     {
         using var vm = new MainViewModel { IsAdmin = true };
-        vm.AskMode.ApplyMarketingFixture(MarketingFixtures.SampleAskPrompts);
+        vm.AskMode.ApplyStatusReply("""{"enabled":true,"pending":[{"processName":"steam","protocol":"Tcp","remoteAddress":"192.0.2.1","remotePort":443}]}""");
         var ask = new AskPromptWindow(vm);
         try
         {

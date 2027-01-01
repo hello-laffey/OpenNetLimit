@@ -11,10 +11,7 @@ using OpenNetLimit.Engine.Rules;
 using OpenNetLimit.Service;
 using OpenNetLimit.Service.API;
 using OpenNetLimit.Service.Control;
-using OpenNetLimit.Service.Geo;
 using OpenNetLimit.Service.IPC;
-using OpenNetLimit.Service.Plugins;
-using OpenNetLimit.Service.Security;
 using OpenNetLimit.UI;
 using OpenNetLimit.UI.ViewModels;
 using Xunit;
@@ -233,8 +230,8 @@ public sealed class RuleProfilesTests
                 worker.CreateProfile("Gaming");
                 worker.CreateProfile("Work");
                 // The way onl sends it: arguments, then the pipe command the request maps to.
-                var pipe = new PipeServer(monitor, rules, new BandwidthAlertTracker(monitor), control, new NullVerifier(), new NullGeoIp(),
-                    new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance), NullLogger<PipeServer>.Instance);
+                var pipe = new PipeServer(monitor, rules, new BandwidthAlertTracker(monitor), control,
+                    LocalMmdbGeoIpResolverTests.Disabled, NullLogger<PipeServer>.Instance);
                 foreach (var args in new string[][] { ["Gaming", "--program", "Steam.exe"], ["Work", "--network", "Office"] })
                 {
                     var (name, body) = Cli.ProfileTriggersBody(args, TextWriter.Null)!.Value;
@@ -300,8 +297,8 @@ public sealed class RuleProfilesTests
             {
                 await worker.StartAsync(CancellationToken.None);
                 worker.CreateProfile("Gaming");
-                var pipe = new PipeServer(monitor, rules, new BandwidthAlertTracker(monitor), control, new NullVerifier(), new NullGeoIp(),
-                    new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance), NullLogger<PipeServer>.Instance);
+                var pipe = new PipeServer(monitor, rules, new BandwidthAlertTracker(monitor), control,
+                    LocalMmdbGeoIpResolverTests.Disabled, NullLogger<PipeServer>.Instance);
                 async Task Send(HttpMethod method, string path, object? body)
                 {
                     var command = OpenNetLimit.CLI.LocalPipeTransport.TryMapToPipeCommand(
@@ -356,15 +353,14 @@ public sealed class RuleProfilesTests
             var monitor = new TrafficMonitor();
             var controlPlane = new ControlPlaneState();
             var alerts = new BandwidthAlertTracker(monitor);
-            var plugins = new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance);
 
-            using var worker = CreateWorker(dir, rules, limiter, flows, monitor, controlPlane, alerts, plugins);
+            using var worker = CreateWorker(dir, rules, limiter, flows, monitor, controlPlane, alerts);
             await worker.StartAsync(CancellationToken.None);
 
             var router = new RestApiRouter(
                 monitor, rules, alerts, controlPlane,
                 new RestApiOptions { ApiKey = "secret-key" },
-                new NullVerifier(), new NullGeoIp(), plugins);
+                LocalMmdbGeoIpResolverTests.Disabled);
 
             // GET /api/v1/profiles works on loopback without API key.
             var getRes = await router.HandleAsync(new RestApiRequest("GET", "/api/v1/profiles", "", "", IsLoopback: true, ApiKey: null));
@@ -395,7 +391,7 @@ public sealed class RuleProfilesTests
             Assert.True(IpcProtocol.RequiresAdmin("USE_PROFILE"));
             Assert.True(IpcProtocol.RequiresAdmin("DELETE_PROFILE"));
 
-            var pipe = new PipeServer(monitor, rules, alerts, controlPlane, new NullVerifier(), new NullGeoIp(), plugins, NullLogger<PipeServer>.Instance);
+            var pipe = new PipeServer(monitor, rules, alerts, controlPlane, LocalMmdbGeoIpResolverTests.Disabled, NullLogger<PipeServer>.Instance);
             var added = await pipe.ProcessCommandAsync("ADD_PROFILE", """{"name":"Travel"}""", CancellationToken.None);
             Assert.Contains("Travel", added);
             var switched = await pipe.ProcessCommandAsync("USE_PROFILE", """{"name":"Travel"}""", CancellationToken.None);
@@ -502,7 +498,7 @@ public sealed class RuleProfilesTests
                 askGate: new AskGate());
             await worker.StartAsync(CancellationToken.None);
             var router = new RestApiRouter(monitor, rules, alerts, controlPlane, new RestApiOptions { ApiKey = "secret-key" },
-                new NullVerifier(), new NullGeoIp(), new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance));
+                LocalMmdbGeoIpResolverTests.Disabled);
             await use((method, path, body) => router.HandleAsync(new RestApiRequest(
                 method, path.Split('?')[0], path.Contains('?') ? "?" + path.Split('?')[1] : "", body, IsLoopback: true, ApiKey: "secret-key")), rules);
             await worker.StopAsync(CancellationToken.None);
@@ -541,7 +537,7 @@ public sealed class RuleProfilesTests
             backup = (await send("GET", "/api/v1/backup", "")).Body;
         });
 
-        // Nothing else has a place in it, so no key, webhook address or history can end up there.
+        // Nothing else has a place in it, so no key or history can end up there.
         using (var file = JsonDocument.Parse(backup))
         {
             Assert.Equal(["version", "rules", "alerts", "profiles", "pcLimit", "autoPause", "askMode", "meteredNetworks"],
@@ -631,7 +627,6 @@ public sealed class RuleProfilesTests
         TrafficMonitor monitor,
         ControlPlaneState controlPlane,
         BandwidthAlertTracker? alerts = null,
-        PluginManager? plugins = null,
         AutoPauseWatcher? programs = null,
         INetworkWatcher? network = null,
         AskGate? askGate = null) =>
@@ -643,7 +638,6 @@ public sealed class RuleProfilesTests
             monitor,
             _ => Task.CompletedTask,
             alerts ?? new BandwidthAlertTracker(monitor),
-            plugins ?? new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance),
             controlPlane,
             NullLogger<EngineWorker>.Instance,
             dataDir,
@@ -673,20 +667,5 @@ public sealed class RuleProfilesTests
         public string? RegisteredImagePath() => null;
         public void DeleteRegistration() { }
         public void Stop() { }
-    }
-
-    private sealed class NullVerifier : IProcessVerifier
-    {
-        public Task<ProcessVerificationInfo> VerifyFileAsync(string filePath, CancellationToken ct = default) =>
-            throw new NotSupportedException();
-        public IReadOnlyList<ProcessVerificationInfo> GetCachedResults() => [];
-    }
-
-    private sealed class NullGeoIp : IGeoIpResolver
-    {
-        public Task<GeoIpInfo> ResolveAsync(IPAddress address, CancellationToken ct = default) =>
-            throw new NotSupportedException();
-        public GeoIpInfo? GetCached(IPAddress address) => null;
-        public IReadOnlyList<GeoIpInfo> GetCachedResults() => [];
     }
 }

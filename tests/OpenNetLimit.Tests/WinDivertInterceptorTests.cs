@@ -381,6 +381,38 @@ public class WinDivertInterceptorTests
     }
 
     [Fact]
+    public void TheFirstRuleOnAnExistingFlow_UsesItsOpeningNameAndGoesAwayWithTheLastRule()
+    {
+        long tick = 0;
+        var flows = new FlowTracker(() => DateTime.UtcNow, () => tick);
+        var rules = new RuleEngine();
+        using var monitor = NewMonitor();
+        using var interceptor = new WinDivertInterceptor(flows, new ProcessRateLimiter(), rules, monitor,
+            new DriverPreflightTests.FakeDriverService(), new FakeServiceHosts(), countryLookup: _ => "US");
+        var flow = new FlowKey(TransportProtocol.Udp, Pc, 50123, Server, 27015);
+        flows.RegisterFlow(flow, 4242, "game", null);
+        var packet = Ipv4Udp(Pc, 50123, Server, 27015, new byte[100]);
+        bool Passes() => interceptor.ProcessNetworkPacket(packet, Network(outbound: true));
+
+        interceptor.DnsCache.RecordMapping(Server, "play.example");
+        Assert.True(Passes());
+        tick += (long)FlowTracker.NamesSettleAfter.TotalMilliseconds;
+        interceptor.DnsCache.RecordMapping(Server, "other.example");
+        var block = new BandwidthRule
+        {
+            ProcessName = "game", Action = RuleAction.Block, DnsDomainFilter = "play.example", CountryFilter = ["US"]
+        };
+        rules.AddRule(block);
+        Assert.False(Passes());
+        Assert.Equal("play.example", Assert.Single(interceptor.ConnectionLog.GetRecent()).RemoteDomain);
+        Assert.Equal(1, rules.MatchesOf(block.Id)!.Connections);
+
+        rules.RemoveRule(block.Id);
+        Assert.True(Passes());
+        Assert.Equal(200, flows.LookupConnection(flow)!.BytesSent);
+    }
+
+    [Fact]
     public void ADomainRule_HoldsForAConnectionThatOutlivesTheLookup()
     {
         long tick = 1_000;
@@ -580,6 +612,31 @@ public class WinDivertInterceptorTests
     }
 
     [Fact]
+    public void WithNoRules_AQuotaThrottleStillQueuesAndRemovingItDoesNotReorderTheFlow()
+    {
+        var flows = new FlowTracker();
+        var flow = new FlowKey(TransportProtocol.Udp, Pc, 50123, Server, 27015);
+        flows.RegisterFlow(flow, 4242, "game", null);
+        flows.RegisterFlow(flow with { LocalPort = 50124 }, 4242, "game", null);
+        var limiter = new ProcessRateLimiter(() => 0);
+        using var monitor = NewMonitor();
+        using var interceptor = NewInterceptor(flows, limiter, monitor);
+        bool Send(ushort port, int size) => interceptor.ProcessNetworkPacket(
+            Ipv4Udp(Pc, port, Server, 27015, new byte[size]), Network(outbound: true));
+
+        Assert.True(Send(50123, 100));
+        limiter.SetQuotaThrottle(4242, 100_000);
+        Assert.True(Send(50123, 5_000));
+        Assert.False(Send(50123, 1_000));
+        limiter.RemoveLimit(4242);
+        // The pacer hasn't been given this batch yet. Only the other flow can go straight out.
+        Assert.False(Send(50123, 100));
+        Assert.True(Send(50124, 100));
+        Assert.Equal(2, interceptor.TotalDelayed);
+        Assert.Equal(5_100, flows.LookupConnection(flow)!.BytesSent);
+    }
+
+    [Fact]
     public void APacketTheLimitDrops_CountsForNothing_AtTheDoorOrOutOfTheQueue()
     {
         var flow = new FlowKey(TransportProtocol.Tcp, Pc, 50123, Server, 443);
@@ -620,6 +677,47 @@ public class WinDivertInterceptorTests
         var usage = monitor.TakeUsage();
         // The line carries the headers too: 20 of IP, 20 of TCP and 14 of Ethernet.
         Assert.Equal((bytes, bytes / 1400 * 1454 / 10), (usage.TotalBytesReceived, usage.LineDownloadBytesPerSecond));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LocalProxyRepliesCountAsClientDownloadsButOnlyTheRelayUsesTheLine(bool bothEndsRegistered)
+    {
+        var loop = IPAddress.Loopback;
+        var flows = new FlowTracker();
+        flows.RegisterFlow(new(TransportProtocol.Tcp, loop, 50000, loop, 7897), 4242, "turbo", null);
+        if (bothEndsRegistered)
+            flows.RegisterFlow(new(TransportProtocol.Tcp, loop, 7897, loop, 50000), 5353, "verge-mihomo", null);
+        flows.RegisterFlow(new(TransportProtocol.Tcp, Pc, 50001, Server, 443), 5353, "verge-mihomo", null);
+        using var monitor = new TrafficMonitor(TimeSpan.FromSeconds(1), null, sampleOnTimer: false, tickMs: () => 0)
+        {
+            Proxies = new ProxyListeners([new OpenSocket(TransportProtocol.Tcp, loop, 7897, 5353)],
+                new Dictionary<uint, string> { [5353] = "verge-mihomo" }, "127.0.0.1:7897")
+        };
+        using var interceptor = new WinDivertInterceptor(flows, new ProcessRateLimiter(), new RuleEngine(), monitor,
+            new DriverPreflightTests.FakeDriverService(), new FakeServiceHosts());
+        var local = Network(outbound: true);
+        local.Loopback = true;
+        Assert.True(interceptor.ProcessNetworkPacket(Ipv4Tcp(loop, 50000, loop, 7897, 100), local));
+        Assert.True(interceptor.ProcessNetworkPacket(Ipv4Tcp(Server, 443, Pc, 50001, 1210), Network(outbound: false)));
+        Assert.True(interceptor.ProcessNetworkPacket(Ipv4Tcp(loop, 7897, loop, 50000, 1200), local));
+        monitor.SampleRates();
+
+        var snapshot = monitor.TakeSnapshot();
+        var app = Assert.Single(snapshot.Processes, p => p.ProcessName == "turbo");
+        Assert.Equal((1200L, 100L), (app.CurrentDownloadBytesPerSecond, app.CurrentUploadBytesPerSecond));
+        Assert.Equal((1200L, 100L), (app.ProxyBytesReceived, app.ProxyBytesSent));
+        Assert.Equal((1210L, 0L), (snapshot.TotalDownloadBytesPerSecond, snapshot.TotalUploadBytesPerSecond));
+        Assert.Equal((1210L, 0L), monitor.InternetDataMoved);
+        Assert.Equal((1264L, 0L), monitor.InternetBytesMoved);
+        var usage = monitor.TakeUsage();
+        Assert.Equal((1210L, 0L), (usage.TotalBytesReceived, usage.TotalBytesSent));
+        var turbo = Assert.Single(usage.Processes, p => !p.IsProxy);
+        Assert.Equal((1200L, 100L), (turbo.ProxyBytesReceived, turbo.ProxyBytesSent));
+        Assert.Equal(1210, Assert.Single(usage.Processes, p => p.IsProxy).BytesReceived);
+        Assert.Equal(0, Assert.Single(monitor.GetUsageTotals(), p => p.ProcessId == 4242).TotalBytesReceived);
+        Assert.All(monitor.TakeUsage().Processes, p => Assert.Equal((0L, 0L), (p.ProxyBytesReceived, p.ProxyBytesSent)));
     }
 
     [Fact]
@@ -1840,6 +1938,55 @@ public class WinDivertInterceptorTests
 
         Assert.Equal(WinDivertInterceptor.PacketFate.Delay, second);
         Assert.True(delay > TimeSpan.Zero);
+    }
+
+    [Theory]
+    [InlineData("192.168.1.27", "203.0.113.9")]
+    [InlineData("2001:db8:1::27", "2001:db8:2::9")]
+    public void AnEstablishedFlowWithoutRules_UsesNoPerPacketAllocations(string local, string remote)
+    {
+        var flow = new FlowKey(TransportProtocol.Tcp, IPAddress.Parse(local), 50123, IPAddress.Parse(remote), 443);
+        var flows = new FlowTracker();
+        flows.RegisterFlow(flow, 4242, "browser", null);
+        var adapters = new TunnelAdapters(() => [], () => 0, work => work());
+        using var monitor = NewMonitor();
+        using var interceptor = new WinDivertInterceptor(flows, new ProcessRateLimiter(), new RuleEngine(), monitor,
+            new DriverPreflightTests.FakeDriverService(), new FakeServiceHosts(), adapters, new AskGate(flows));
+        var packet = Segment(flow, outbound: false, 5000, 1100, 200);
+        var address = Network(outbound: false);
+        Assert.True(interceptor.ProcessNetworkPacket(packet, address));
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100; i++)
+            interceptor.ProcessNetworkPacket(packet, address);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(0, allocated);
+        Assert.Equal(101 * 200, flows.LookupConnection(flow)!.BytesReceived);
+        Assert.Equal(101 * 200, monitor.InternetDataMoved.Received);
+    }
+
+    [Fact]
+    public void PeersWithTheSameAddressSuffix_KeepTheirOwnBlocksAndByteCounts()
+    {
+        var flows = new FlowTracker();
+        var limiter = new ProcessRateLimiter();
+        using var monitor = NewMonitor();
+        using var interceptor = NewInterceptor(flows, limiter, monitor);
+        var allowed = new FlowKey(TransportProtocol.Tcp, Pc, 50123, Server, 443);
+        var blocked = allowed with { RemoteAddress = IPAddress.Parse("198.51.100.9") };
+        flows.RegisterFlow(allowed, 4242, "browser", null);
+        flows.RegisterFlow(blocked, 4244, "game", null);
+        limiter.Block(4244);
+        bool Passes(FlowKey flow) => interceptor.ProcessNetworkPacket(
+            Segment(flow, outbound: false, 5000, 1100, 200), Network(outbound: false));
+
+        Assert.True(Passes(allowed));
+        Assert.False(Passes(blocked));
+        Assert.True(Passes(allowed));
+        Assert.Equal(400, flows.LookupConnection(allowed)!.BytesReceived);
+        Assert.Equal(0, flows.LookupConnection(blocked)!.BytesReceived);
+        Assert.Equal("Quota used up", Assert.Single(interceptor.ConnectionLog.GetRecent()).RuleName);
     }
 
     [Fact]

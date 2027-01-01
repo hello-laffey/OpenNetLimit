@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.IO;
+using System.Security.Principal;
+using OpenNetLimit.Core;
 using System.Windows;
 using OpenNetLimit.Core.IPC;
 using OpenNetLimit.Core.Models;
@@ -28,11 +31,9 @@ public partial class SettingsDialog : Window
     /// <summary>The language picked, which takes effect on Save.</summary>
     public string ResultCultureCode { get; private set; } = LocalizationManager.CurrentCultureCode;
 
-    /// <summary>Whether to check for new versions from now on, or null when that's as it was or can't be changed here.</summary>
-    public bool? ResultUpdatesEnabled { get; private set; }
-
     /// <summary>Whether the REST API is to be on from now on, or null when that's as it was or can't be changed here.</summary>
     public bool? ResultRestApiOn { get; private set; }
+    public string? ResultDataRoot { get; private set; }
 
     private static readonly int[] HourlyChoices = [30, 60, 90, 180, 365];
     private static readonly int[] DailyChoices = [90, 180, 365, 730, HistoryRetention.Keep];
@@ -42,15 +43,12 @@ public partial class SettingsDialog : Window
     private readonly MeteredNetworks? _editedMetered;
     private readonly NetworkState? _network;
     private readonly Func<string, Task<string?>>? _backUp;
-    private readonly bool _updatesEnabled;
 
     /// <summary>Whether the service said its REST API is on, or null when it didn't say.</summary>
     private readonly bool? _restApiOn;
-    private readonly bool _canChangeUpdates;
 
     /// <param name="meteredNetworks">The networks set as metered, or null when the service doesn't say.</param>
     /// <param name="backUp">Saves the setup to a file and gives null, or why it couldn't. Null without the service.</param>
-    /// <param name="canChangeUpdates">False when the organization's policy decides whether new versions are checked for.</param>
     public SettingsDialog(
         UiPreferencesData preferences,
         bool startMinimized,
@@ -63,8 +61,6 @@ public partial class SettingsDialog : Window
         bool canEditMetered = false,
         Func<string, Task<string?>>? backUp = null,
         bool canRestore = false,
-        bool updatesEnabled = false,
-        bool canChangeUpdates = false,
         bool canChangeRestApi = false)
     {
         LocalizationManager.ApplyFlowDirection(this);
@@ -80,20 +76,25 @@ public partial class SettingsDialog : Window
         LanguageCombo.ItemsSource = LocalizationManager.SupportedCultureCodes.Select(code => new LanguageChoice(code)).ToList();
         LanguageCombo.SelectedItem = new LanguageChoice(LocalizationManager.CurrentCultureCode);
 
-        _updatesEnabled = updatesEnabled;
-        _canChangeUpdates = canChangeUpdates;
-        UpdatesCheck.IsChecked = updatesEnabled;
-        UpdatesCheck.IsEnabled = canChangeUpdates;
-        if (!canChangeUpdates)
-            UpdatesCheck.ToolTip = UpdatesHintText.Text = LocalizationManager.Text("Settings_UpdatesManaged");
-
         BytesPerSecondRadio.IsChecked = !preferences.UseBitsPerSecond;
         BitsPerSecondRadio.IsChecked = preferences.UseBitsPerSecond;
         TextSizeCombo.ItemsSource = TextScale.Choices.Select(percent => new TextSizeChoice(percent)).ToList();
         TextSizeCombo.SelectedItem = new TextSizeChoice(TextScale.Percent);
         CloseToTrayCheck.IsChecked = preferences.CloseToTray;
         StartMinimizedCheck.IsChecked = startMinimized;
+        PortableMonitorCheck.IsChecked = preferences.PortableMonitorOnly;
+        PortableSection.Visibility = diagnostics?.Portable == true || (diagnostics is null &&
+            ServiceStatusTracker.DetectInstallState() == ServiceInstallState.NotInstalled)
+            ? Visibility.Visible : Visibility.Collapsed;
         SpeedWindowCheck.IsChecked = preferences.SpeedWindowOpen;
+        TaskbarSpeedCheck.IsChecked = preferences.TaskbarSpeedOpen;
+        StorageEnginePath.Text = DataLocation.EngineDirectory;
+        StorageProfilePath.Text = UiPaths.SettingsDirectory;
+        if (!SetupCheck.IsAdministrator())
+        {
+            ChooseStorageButton.IsEnabled = false;
+            ChooseStorageButton.ToolTip = StorageHint.Text = LocalizationManager.Text("Storage_Admin");
+        }
 
         var autoPause = autoPauseConfig ?? new AutoPauseConfig();
         // Unknown claims nothing, the way the history and metered lists stay empty, so it isn't shown as on.
@@ -149,6 +150,28 @@ public partial class SettingsDialog : Window
             RestApiHintText.Text = LocalizationManager.Text("Settings_RestApiOffByEnvironment");
         else if (!canChangeRestApi)
             RestApiCheck.ToolTip = LocalizationManager.Text("Settings_AutoPauseReadOnly");
+    }
+
+    private void OnChooseStorage(object sender, RoutedEventArgs e)
+    {
+        var picker = new Microsoft.Win32.OpenFolderDialog { Title = LocalizationManager.Text("Storage_PickParent") };
+        if (picker.ShowDialog(this) != true) return;
+        var root = Path.Combine(picker.FolderName, DataLocation.FolderName);
+        if (!DataLocation.CanCreate(root, DataLocation.EngineDirectory, UiPaths.SettingsDirectory))
+        {
+            ResultDataRoot = null;
+            StorageEnginePath.Text = DataLocation.EngineDirectory;
+            StorageProfilePath.Text = UiPaths.SettingsDirectory;
+            StorageHint.Text = LocalizationManager.Format("Storage_Invalid", root);
+            Announce.Now(StorageHint);
+            return;
+        }
+        using var identity = WindowsIdentity.GetCurrent();
+        ResultDataRoot = root;
+        StorageEnginePath.Text = Path.Combine(root, DataLocation.EngineName);
+        StorageProfilePath.Text = DataLocation.Profile(root, identity.User!.Value);
+        StorageHint.Text = LocalizationManager.Text("Storage_Pending");
+        Announce.Now(StorageHint);
     }
 
     private async void OnBackUp(object sender, RoutedEventArgs e)
@@ -209,7 +232,7 @@ public partial class SettingsDialog : Window
     // The section cards, in the order the list names them.
     private FrameworkElement[] Sections =>
     [
-        DisplaySection, BehaviorSection, UpdatesSection, AutoPauseSection,
+        DisplaySection, BehaviorSection, StorageSection, AutoPauseSection,
         MeteredSection, HistorySection, BackupSection, IntegrationsSection
     ];
 
@@ -285,42 +308,24 @@ public partial class SettingsDialog : Window
         return change.IsEmpty ? null : change;
     }
 
-    internal static (string VirusTotal, string GeoIp, string ApiKey) FormatIntegrationStatus(
-        DiagnosticInfo? diagnostics)
+    internal static (string GeoIp, string ApiKey) FormatIntegrationStatus(DiagnosticInfo? diagnostics)
     {
         if (diagnostics is null)
         {
             var unavailable = LocalizationManager.Text("Settings_StatusUnavailable");
-            return (unavailable, unavailable, unavailable);
+            return (unavailable, unavailable);
         }
 
-        var configured = LocalizationManager.Text("Settings_StatusConfigured");
-        var notConfigured = LocalizationManager.Text("Settings_StatusNotConfigured");
-        var enabled = LocalizationManager.Text("Settings_StatusEnabled");
-        var disabled = LocalizationManager.Text("Settings_StatusDisabled");
-
-        var vt = diagnostics switch
-        {
-            { VirusTotalKeySaved: true, VirusTotalConfigured: true } => LocalizationManager.Text("Settings_VirusTotalKeySaved"),
-            { VirusTotalKeySaved: true } => LocalizationManager.Text("Settings_VirusTotalKeySavedOff"),
-            { VirusTotalKeyInEnvironment: true } => LocalizationManager.Text("Settings_VirusTotalKeyInEnvironment"),
-            // A service from before keys could be saved says only that there's one.
-            { VirusTotalConfigured: true } => configured,
-            _ => LocalizationManager.Text("Settings_VirusTotalNoKey")
-        };
-        var geo = diagnostics.GeoIpEnabled
-            ? (string.IsNullOrWhiteSpace(diagnostics.GeoIpSource) ? enabled : $"{enabled} ({diagnostics.GeoIpSource})")
-            // Only a database that was set up and wouldn't load still names a source.
-            : string.IsNullOrWhiteSpace(diagnostics.GeoIpSource) ? disabled : LocalizationManager.Text("Settings_GeoIpFailed");
-        var apiKey = diagnostics.ApiKeyConfigured ? configured : notConfigured;
-
-        return (vt, geo, apiKey);
+        // Only a database that was set up and wouldn't load still names a source while disabled.
+        var geo = LocalizationManager.Text(diagnostics.GeoIpEnabled ? "Settings_StatusEnabled"
+            : string.IsNullOrWhiteSpace(diagnostics.GeoIpSource) ? "Settings_StatusDisabled" : "Settings_GeoIpFailed");
+        var apiKey = LocalizationManager.Text(diagnostics.ApiKeyConfigured ? "Settings_StatusConfigured" : "Settings_StatusNotConfigured");
+        return (geo, apiKey);
     }
 
     private void PopulateIntegrationStatus(DiagnosticInfo? diagnostics)
     {
-        var (vt, geo, apiKey) = FormatIntegrationStatus(diagnostics);
-        VirusTotalStatusText.Text = vt;
+        var (geo, apiKey) = FormatIntegrationStatus(diagnostics);
         GeoIpStatusText.Text = geo;
         ApiKeyStatusText.Text = apiKey;
     }
@@ -335,8 +340,10 @@ public partial class SettingsDialog : Window
 
     private void OnSaveClick(object sender, RoutedEventArgs e)
     {
-        if (TakeResults())
-            DialogResult = true;
+        if (!TakeResults()) return;
+        if (ResultDataRoot is not null && ChoiceDialog.ForStorageChange().Ask(this) != WindowCloseAction.Close)
+            return;
+        DialogResult = true;
     }
 
     /// <summary>Reads what's picked into the results, or shows what's wrong and gives false.</summary>
@@ -359,8 +366,10 @@ public partial class SettingsDialog : Window
         ResultPreferences = ResultPreferences with
         {
             CloseToTray = CloseToTrayCheck.IsChecked == true,
+            PortableMonitorOnly = PortableMonitorCheck.IsChecked == true,
             UseBitsPerSecond = BitsPerSecondRadio.IsChecked == true,
             SpeedWindowOpen = SpeedWindowCheck.IsChecked == true,
+            TaskbarSpeedOpen = TaskbarSpeedCheck.IsChecked == true,
             // Left alone, it goes on following Windows.
             TextSizePercent = TextSizeCombo.SelectedItem is TextSizeChoice size && size.Percent != TextScale.Percent
                 ? size.Percent
@@ -371,9 +380,6 @@ public partial class SettingsDialog : Window
             ResultTheme = theme.Theme;
         if (LanguageCombo.SelectedItem is LanguageChoice language)
             ResultCultureCode = language.Code;
-        ResultUpdatesEnabled = _canChangeUpdates && UpdatesCheck.IsChecked == true != _updatesEnabled
-            ? UpdatesCheck.IsChecked == true
-            : null;
         ResultRestApiOn = RestApiCheck.IsEnabled && _restApiOn is { } wasOn && RestApiCheck.IsChecked == true != wasOn
             ? RestApiCheck.IsChecked == true
             : null;

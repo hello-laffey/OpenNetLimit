@@ -8,7 +8,6 @@ using OpenNetLimit.Engine.Rules;
 using OpenNetLimit.Service.API;
 using OpenNetLimit.Service.Control;
 using OpenNetLimit.Service.IPC;
-using OpenNetLimit.Service.Plugins;
 using Xunit;
 using Cli = OpenNetLimit.CLI.Program;
 
@@ -95,8 +94,7 @@ public sealed class NetworkRuleSurfaceTests
         };
         using var monitor = new TrafficMonitor();
         var server = new PipeServer(monitor, rules, new BandwidthAlertTracker(monitor), controlPlane,
-            new RestApiRouterTests.StubVerifier(), new RestApiRouterTests.StubGeoIpResolver(),
-            new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance), NullLogger<PipeServer>.Instance);
+            LocalMmdbGeoIpResolverTests.Disabled, NullLogger<PipeServer>.Instance);
 
         await server.ProcessCommandAsync("ADD_RULE",
             """{"processName":"steam","meteredOnly":true,"networkNames":["Phone hotspot"]}""", CancellationToken.None);

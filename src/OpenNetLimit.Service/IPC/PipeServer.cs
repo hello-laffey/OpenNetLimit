@@ -16,8 +16,6 @@ using OpenNetLimit.Core.Models;
 using OpenNetLimit.Engine.Rules;
 using OpenNetLimit.Service.Control;
 using OpenNetLimit.Service.Geo;
-using OpenNetLimit.Service.Plugins;
-using OpenNetLimit.Service.Security;
 using OpenNetLimit.Service.Storage;
 
 namespace OpenNetLimit.Service.IPC;
@@ -39,9 +37,7 @@ public class PipeServer
     private readonly IRuleEngine _ruleEngine;
     private readonly BandwidthAlertTracker _alertTracker;
     private readonly ControlPlaneState _controlPlane;
-    private readonly IProcessVerifier _processVerifier;
     private readonly IGeoIpResolver _geoIpResolver;
-    private readonly PluginManager _pluginManager;
     private readonly ILogger<PipeServer> _logger;
     private int _clients;
     private int _nonAdminClients;
@@ -58,18 +54,14 @@ public class PipeServer
         IRuleEngine ruleEngine,
         BandwidthAlertTracker alertTracker,
         ControlPlaneState controlPlane,
-        IProcessVerifier processVerifier,
         IGeoIpResolver geoIpResolver,
-        PluginManager pluginManager,
         ILogger<PipeServer> logger)
     {
         _trafficMonitor = trafficMonitor;
         _ruleEngine = ruleEngine;
         _alertTracker = alertTracker;
         _controlPlane = controlPlane;
-        _processVerifier = processVerifier;
         _geoIpResolver = geoIpResolver;
-        _pluginManager = pluginManager;
         _logger = logger;
     }
 
@@ -312,8 +304,7 @@ public class PipeServer
     /// <summary>
     /// Whether the client runs on this PC. Windows also offers a pipe to other PCs over file
     /// sharing, so anyone with an account here could read which apps are running and where they
-    /// connect. Turning away network logons in the pipe's rights would stop onl over SSH as well,
-    /// which runs here, so the check is on where the connection comes from.
+    /// connect. Only an explicitly local connection is accepted, even for administrators.
     /// </summary>
     private static bool IsFromThisPc(NamedPipeServerStream pipe)
     {
@@ -340,6 +331,12 @@ public class PipeServer
         var administrators = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
         var security = new PipeSecurity();
 
+        // Reject SMB network logons before a remote client can occupy a pipe instance.
+        // Serve also checks the connection itself, independently of the client's token.
+        security.AddAccessRule(new PipeAccessRule(
+            new SecurityIdentifier(WellKnownSidType.NetworkSid, null),
+            PipeAccessRights.FullControl,
+            AccessControlType.Deny));
         security.AddAccessRule(new PipeAccessRule(
             administrators,
             PipeAccessRights.FullControl,
@@ -675,13 +672,17 @@ public class PipeServer
 
     private static readonly HashSet<string> RuleChanges = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ADD_RULE", "REMOVE_RULE", "UPDATE_RULE", "IMPORT_RULES", "ADD_ALERT_RULE", "UPDATE_ALERT_RULE", "REMOVE_ALERT_RULE",
-        "SET_PC_LIMIT", "CHANGE_PC_LIMIT", "SET_AUTO_PAUSE", "ADD_PROFILE", "USE_PROFILE", "DELETE_PROFILE", "SET_PROFILE_TRIGGERS", "SET_HISTORY",
+        "ADD_RULE", "REMOVE_RULE", "UPDATE_RULE", "IMPORT_RULES", "REPLACE_RULES", "ADD_ALERT_RULE", "UPDATE_ALERT_RULE", "REMOVE_ALERT_RULE",
+        "SET_PC_LIMIT", "CHANGE_PC_LIMIT", "SET_AUTO_PAUSE", "ADD_PROFILE", "USE_PROFILE", "DELETE_PROFILE", "SET_PROFILE_TRIGGERS", "SET_HISTORY", "STATS_RESET",
         "SET_METERED_NETWORKS", "SET_PROFILE_PC_LIMIT", "RESTORE", "PREVIEW_RESTORE"
     };
 
     internal async Task<string> ProcessCommandAsync(string action, string payload, CancellationToken ct)
     {
+        if (_controlPlane.MonitorOnly && (action is "BACKUP" or "EXPORT_RULES" ||
+            IpcProtocol.RequiresAdmin(action) && action is not ("ADD_ALERT_RULE" or "UPDATE_ALERT_RULE" or "REMOVE_ALERT_RULE"
+                or "SET_HISTORY" or "STATS_RESET" or "SET_API_KEY" or "CLEAR_API_KEY" or "SET_REST_API" or "GEOIP")))
+            return ErrorResponse(ControlPlaneState.MonitorOnlyRefusal);
         if (_controlPlane.ChangesRefused is { } refused && RuleChanges.Contains(action))
             return ErrorResponse(refused);
         var saves = _controlPlane.SaveProblems.Track();
@@ -692,39 +693,38 @@ public class PipeServer
     {
         return action switch
         {
-            "SNAPSHOT" => Task.FromResult(JsonSerializer.Serialize(_trafficMonitor.TakeSnapshot(), JsonOptions)),
+            "SNAPSHOT" => Task.FromResult(JsonSerializer.Serialize(
+                _trafficMonitor.TakeSnapshot(includeProcesses: payload != "rates"), JsonOptions)),
             "RULES" => Task.FromResult(JsonSerializer.Serialize(RuleList.Of(_ruleEngine, JsonOptions, _trafficMonitor, _controlPlane), JsonOptions)),
             "EXPLAIN_RULES" => Task.FromResult(ExplainRules(payload)),
             "PROCESSES" => Task.FromResult(JsonSerializer.Serialize(_trafficMonitor.GetAllProcesses(), JsonOptions)),
             "STATUS" => Task.FromResult(GetStatusResponse()),
             "CONNECTION_LOG" => Task.FromResult(GetConnectionLog()),
             "EXPORT_RULES" => Task.FromResult(ExportRules()),
-            "STATS_HOURLY" => Task.FromResult(HistoryRead(() => GetStatsHourly(payload))),
-            "STATS_DAILY" => Task.FromResult(HistoryRead(() => GetStatsDaily(payload))),
-            "STATS_TOP" => Task.FromResult(HistoryRead(() => GetStatsTop(payload))),
+            "STATS_HOURLY" => Task.FromResult(HistoryRead(() => GetStats(payload, HistoryReport.Hourly))),
+            "STATS_DAILY" => Task.FromResult(HistoryRead(() => GetStats(payload, HistoryReport.Daily))),
+            "STATS_TOP" => Task.FromResult(HistoryRead(() => GetStats(payload, HistoryReport.Top))),
+            "STATS_SESSION" => Task.FromResult(JsonSerializer.Serialize(SessionTraffic.Top(_trafficMonitor.GetUsageTotals()), JsonOptions)),
+            "STATS_RESET" => Task.FromResult(ResetHistory(payload)),
             "QUOTAS" => Task.FromResult(GetQuotas()),
             "ALERT_RULES" => Task.FromResult(JsonSerializer.Serialize(_alertTracker.GetRules(), JsonOptions)),
             "ALERT_EVENTS" => Task.FromResult(JsonSerializer.Serialize(_alertTracker.GetRecentEvents(), JsonOptions)),
-            "PLUGINS" => Task.FromResult(JsonSerializer.Serialize(_pluginManager.GetPlugins(), JsonOptions)),
             "GROUPS" => Task.FromResult(JsonSerializer.Serialize(_ruleEngine.GetGroupNames(), JsonOptions)),
             "GROUP_RULES" => Task.FromResult(GetGroupRules(payload)),
             "ADD_RULE" => Task.FromResult(AddRule(payload)),
             "REMOVE_RULE" => Task.FromResult(RemoveRule(payload)),
             "UPDATE_RULE" => Task.FromResult(UpdateRule(payload)),
-            "IMPORT_RULES" => Task.FromResult(ImportRules(payload)),
+            "IMPORT_RULES" => Task.FromResult(ImportRules(payload, replace: false)),
+            "REPLACE_RULES" => Task.FromResult(ImportRules(payload, replace: true)),
             "ADD_ALERT_RULE" => Task.FromResult(AddAlertRule(payload)),
             "UPDATE_ALERT_RULE" => Task.FromResult(UpdateAlertRule(payload)),
             "REMOVE_ALERT_RULE" => Task.FromResult(RemoveAlertRule(payload)),
-            "RELOAD_PLUGINS" => Task.FromResult(JsonSerializer.Serialize(_pluginManager.Reload(), JsonOptions)),
-            "VERIFY_PROCESS" => VerifyProcess(payload, ct),
             "GEOIP" => ResolveGeoIp(payload, ct),
             "PAUSE" => Pause(payload, ct),
             "RESUME" => Resume(ct),
-            "SET_API_KEY" => Task.FromResult(SetKey(payload, "REST API key", _controlPlane.ApiKeys is { } keys ? keys.Set : null)),
-            "CLEAR_API_KEY" => Task.FromResult(ClearKey("REST API key", _controlPlane.ApiKeys is { } keys ? keys.Clear : null)),
+            "SET_API_KEY" => Task.FromResult(SetKey(payload)),
+            "CLEAR_API_KEY" => Task.FromResult(ClearKey()),
             "SET_REST_API" => Task.FromResult(SetRestApi(payload)),
-            "SET_VIRUSTOTAL_KEY" => Task.FromResult(SetKey(payload, "VirusTotal key", _controlPlane.VirusTotalKeys is { } keys ? keys.Set : null)),
-            "CLEAR_VIRUSTOTAL_KEY" => Task.FromResult(ClearKey("VirusTotal key", _controlPlane.VirusTotalKeys is { } keys ? keys.Clear : null)),
             "PC_LIMIT" => Task.FromResult(JsonSerializer.Serialize(_controlPlane.GetPcLimit(), JsonOptions)),
             "PC_LIMIT_SUGGESTION" => Task.FromResult(HistoryRead(SuggestPcLimit)),
             "SET_PC_LIMIT" => Task.FromResult(SetPcLimit(payload)),
@@ -796,10 +796,10 @@ public class PipeServer
     /// Saves a key the service keeps, <c>{"key": "..."}</c>, and uses it from now on. The key itself
     /// is never logged or sent back.
     /// </summary>
-    private string SetKey(string payload, string name, Func<string?, string>? set)
+    private string SetKey(string payload)
     {
-        if (set is null)
-            return ErrorResponse($"{name} settings unavailable");
+        if (_controlPlane.ApiKeys is not { } keys)
+            return ErrorResponse("REST API key settings unavailable");
         string? key;
         try
         {
@@ -812,8 +812,8 @@ public class PipeServer
         }
         try
         {
-            var message = set(key);
-            _logger.LogInformation("The {Key} was set over the pipe", name);
+            var message = keys.Set(key);
+            _logger.LogInformation("The REST API key was set over the pipe");
             return JsonSerializer.Serialize(new { ok = true, message }, JsonOptions);
         }
         catch (ArgumentException ex)
@@ -822,24 +822,24 @@ public class PipeServer
         }
         catch (InvalidOperationException ex)
         {
-            _logger.LogWarning(ex, "Couldn't save the {Key}", name);
+            _logger.LogWarning(ex, "Couldn't save the REST API key");
             return ErrorResponse($"couldn't save the key: {ex.Message}");
         }
     }
 
-    private string ClearKey(string name, Func<string>? clear)
+    private string ClearKey()
     {
-        if (clear is null)
-            return ErrorResponse($"{name} settings unavailable");
+        if (_controlPlane.ApiKeys is not { } keys)
+            return ErrorResponse("REST API key settings unavailable");
         try
         {
-            var message = clear();
-            _logger.LogInformation("The saved {Key} was removed over the pipe", name);
+            var message = keys.Clear();
+            _logger.LogInformation("The saved REST API key was removed over the pipe");
             return JsonSerializer.Serialize(new { ok = true, message }, JsonOptions);
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
-            _logger.LogWarning(ex, "Couldn't remove the saved {Key}", name);
+            _logger.LogWarning(ex, "Couldn't remove the saved REST API key");
             return ErrorResponse($"couldn't remove the key: {ex.Message}");
         }
     }
@@ -1075,6 +1075,24 @@ public class PipeServer
             : ErrorResponse(problem!);
     }
 
+    private string ResetHistory(string payload)
+    {
+        if (payload != "CONFIRM")
+            return ErrorResponse("history reset requires explicit confirmation");
+        if (_controlPlane.ResetHistoryHandler is not { } reset)
+            return ErrorResponse("stats unavailable");
+        try
+        {
+            reset();
+            return JsonSerializer.Serialize(new { ok = true }, JsonOptions);
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or InvalidOperationException or IOException)
+        {
+            _logger.LogWarning(ex, "Could not reset traffic history");
+            return ErrorResponse(ex.Message);
+        }
+    }
+
     private string SetHistoryRetention(string payload)
     {
         if (_controlPlane.HistoryRetentionHandler is not { } change)
@@ -1133,15 +1151,6 @@ public class PipeServer
 
         _alertTracker.RemoveRule(id);
         return JsonSerializer.Serialize(new { ok = true }, JsonOptions);
-    }
-
-    private async Task<string> VerifyProcess(string payload, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(payload))
-            return ErrorResponse("process path is required");
-
-        var result = await _processVerifier.VerifyFileAsync(payload.Trim(), ct);
-        return JsonSerializer.Serialize(result, JsonOptions);
     }
 
     private async Task<string> ResolveGeoIp(string payload, CancellationToken ct)
@@ -1226,11 +1235,11 @@ public class PipeServer
     private string ExportRules() =>
         JsonNode.Parse(_ruleEngine.ExportRules())?.ToJsonString() ?? "[]";
 
-    private string ImportRules(string payload)
+    private string ImportRules(string payload, bool replace)
     {
         try
         {
-            _ruleEngine.ImportRules(payload, replace: false);
+            _ruleEngine.ImportRules(payload, replace);
             return JsonSerializer.Serialize(new { ok = true }, JsonOptions);
         }
         catch (JsonException ex)
@@ -1243,55 +1252,47 @@ public class PipeServer
         }
     }
 
-    private string GetStatsHourly(string payload)
+    private string GetStats(string payload, HistoryReport report)
     {
         // Read once: a service stop takes it away between two reads.
         if (_controlPlane.StatsProvider is not { } stats) return ErrorResponse("stats unavailable");
-        var processName = string.IsNullOrWhiteSpace(payload) ? null : ProcessNames.Normalize(payload);
-        var entries = stats.GetHourlyStats(processName);
-        return JsonSerializer.Serialize(entries, JsonOptions);
-    }
-
-    /// <summary>
-    /// The last 30 days, of one program when the payload names it, or as far back as
-    /// <c>{"process": "steam", "days": 365}</c> says. No program's name can have a quote in it.
-    /// </summary>
-    private string GetStatsDaily(string payload)
-    {
-        if (_controlPlane.StatsProvider is not { } stats) return ErrorResponse("stats unavailable");
-        var query = new DailyStatsQuery(payload);
-        if (payload.StartsWith('{') && payload.Contains('"'))
+        payload = payload.Trim();
+        HistoryQuery query;
+        // Preserve plain process names, including names such as {odd}. A quote can't be in a filename.
+        if (payload.StartsWith('{') && (payload.Contains('"') || payload == "{}" || report == HistoryReport.Top))
         {
             try
             {
-                query = JsonSerializer.Deserialize<DailyStatsQuery>(payload, JsonOptions)!;
+                query = JsonSerializer.Deserialize<HistoryQuery>(payload, JsonOptions)!;
             }
             catch (JsonException ex)
             {
                 return ErrorResponse($"invalid JSON: {ex.Message}");
             }
-            if (query.Days <= 0)
-                return ErrorResponse("invalid days");
         }
-        var processName = string.IsNullOrWhiteSpace(query.Process) ? null : ProcessNames.Normalize(query.Process);
-        var entries = stats.GetDailyStats(processName, Math.Min(query.Days, HistoryRetention.MaxDailyDays));
-        return JsonSerializer.Serialize(entries, JsonOptions);
-    }
-
-    private sealed record DailyStatsQuery(string? Process, int Days = 30);
-
-    private string GetStatsTop(string payload)
-    {
-        if (_controlPlane.StatsProvider is not { } stats) return ErrorResponse("stats unavailable");
-        int days = 7;
-        if (!string.IsNullOrWhiteSpace(payload))
+        else if (report == HistoryReport.Top)
         {
-            if (!int.TryParse(payload.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) || parsed <= 0)
+            if (payload.Length == 0)
+                query = new HistoryQuery();
+            else if (int.TryParse(payload, NumberStyles.Integer, CultureInfo.InvariantCulture, out var days))
+                query = new HistoryQuery(Days: days);
+            else
                 return ErrorResponse("invalid days");
-            days = Math.Clamp(parsed, 1, 365);
         }
-        var entries = stats.GetTopProcesses(days);
-        return JsonSerializer.Serialize(entries, JsonOptions);
+        else
+        {
+            query = new HistoryQuery(Process: payload);
+        }
+
+        if (query.Problem(report) is { } problem)
+            return ErrorResponse(problem);
+        if (report == HistoryReport.Top)
+            return JsonSerializer.Serialize(query.ReadTop(stats), JsonOptions);
+
+        var entries = query.ReadChart(stats, report);
+        return query.Csv
+            ? JsonSerializer.Serialize(API.RestApiRouter.FormatStatsCsv(entries), JsonOptions)
+            : JsonSerializer.Serialize(entries, JsonOptions);
     }
 
     /// <summary>

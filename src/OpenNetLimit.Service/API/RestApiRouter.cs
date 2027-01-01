@@ -8,8 +8,6 @@ using OpenNetLimit.Core.Models;
 using OpenNetLimit.Engine.Rules;
 using OpenNetLimit.Service.Control;
 using OpenNetLimit.Service.Geo;
-using OpenNetLimit.Service.Plugins;
-using OpenNetLimit.Service.Security;
 
 namespace OpenNetLimit.Service.API;
 
@@ -20,9 +18,7 @@ public sealed class RestApiRouter
     private readonly BandwidthAlertTracker _alertTracker;
     private readonly ControlPlaneState _controlPlane;
     private readonly RestApiOptions _options;
-    private readonly IProcessVerifier _processVerifier;
     private readonly IGeoIpResolver _geoIpResolver;
-    private readonly PluginManager _pluginManager;
 
     internal static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -37,18 +33,14 @@ public sealed class RestApiRouter
         BandwidthAlertTracker alertTracker,
         ControlPlaneState controlPlane,
         RestApiOptions options,
-        IProcessVerifier processVerifier,
-        IGeoIpResolver geoIpResolver,
-        PluginManager pluginManager)
+        IGeoIpResolver geoIpResolver)
     {
         _trafficMonitor = trafficMonitor;
         _ruleEngine = ruleEngine;
         _alertTracker = alertTracker;
         _controlPlane = controlPlane;
         _options = options;
-        _processVerifier = processVerifier;
         _geoIpResolver = geoIpResolver;
-        _pluginManager = pluginManager;
     }
 
     public async Task<RestApiResponse> HandleAsync(RestApiRequest request, CancellationToken ct = default)
@@ -64,6 +56,11 @@ public sealed class RestApiRouter
 
         if (!path.StartsWith("/api/v1/", StringComparison.OrdinalIgnoreCase))
             return RestApiResponse.Error(404, "not found", JsonOptions);
+
+        if (_controlPlane.MonitorOnly && (path == "/api/v1/backup" ||
+            IsMutation(method) && path is not ("/api/v1/history" or "/api/v1/alerts/rules")
+            && !path.StartsWith("/api/v1/alerts/rules/", StringComparison.Ordinal)))
+            return RestApiResponse.Error(409, ControlPlaneState.MonitorOnlyRefusal, JsonOptions);
 
         var query = ParseQuery(request.QueryString);
 
@@ -107,11 +104,11 @@ public sealed class RestApiRouter
             "/api/v1/rules/import" when method == "POST" =>
                 ImportRules(request.Body, GetBool(query, "replace")),
             "/api/v1/stats/hourly" when method == "GET" =>
-                HistoryRead(() => GetHourlyStats(query)),
+                HistoryRead(() => GetStats(query, Storage.HistoryReport.Hourly)),
             "/api/v1/stats/daily" when method == "GET" =>
-                HistoryRead(() => GetDailyStats(query)),
+                HistoryRead(() => GetStats(query, Storage.HistoryReport.Daily)),
             "/api/v1/stats/top" when method == "GET" =>
-                HistoryRead(() => GetTopProcesses(query)),
+                HistoryRead(() => GetStats(query, Storage.HistoryReport.Top)),
             "/api/v1/quotas" when method == "GET" =>
                 RestApiResponse.Json(200, _controlPlane.GetQuotaStates(), JsonOptions),
             "/api/v1/connections" when method == "GET" =>
@@ -146,10 +143,6 @@ public sealed class RestApiRouter
                 CreateProfile(request.Body),
             "/api/v1/profiles/active" when method == "PUT" =>
                 SwitchProfile(request.Body),
-            "/api/v1/verification" when method == "GET" =>
-                await VerifyProcessAsync(query, ct),
-            "/api/v1/verification/cache" when method == "GET" =>
-                RestApiResponse.Json(200, _processVerifier.GetCachedResults(), JsonOptions),
             "/api/v1/geoip" when method == "GET" =>
                 await ResolveGeoIpAsync(query, ct),
             "/api/v1/geoip/cache" when method == "GET" =>
@@ -162,10 +155,6 @@ public sealed class RestApiRouter
                 RestApiResponse.Json(200, _alertTracker.GetRecentEvents(GetInt(query, "limit", 100, 1, 500)), JsonOptions),
             "/api/v1/groups" when method == "GET" =>
                 RestApiResponse.Json(200, _ruleEngine.GetGroupNames(), JsonOptions),
-            "/api/v1/plugins" when method == "GET" =>
-                RestApiResponse.Json(200, _pluginManager.GetPlugins(), JsonOptions),
-            "/api/v1/plugins/reload" when method == "POST" =>
-                RestApiResponse.Json(200, _pluginManager.Reload(), JsonOptions),
             "/api/v1/engine/pause" when method == "POST" =>
                 await PauseAsync(query, ct),
             "/api/v1/pc-limit" when method == "GET" =>
@@ -224,7 +213,10 @@ public sealed class RestApiRouter
 
     private RestApiResponse? Authorize(RestApiRequest request, string method, string path)
     {
-        if (request.IsLoopback && !RequiresApiKey(method, path))
+        if (!request.IsLoopback)
+            return RestApiResponse.Error(403, "loopback only", JsonOptions);
+
+        if (!RequiresApiKey(method, path))
             return null;
 
         if (!_options.HasApiKey)
@@ -254,8 +246,6 @@ public sealed class RestApiRouter
 
     private static bool RequiresApiKey(string method, string path) =>
         IsMutation(method)
-        || path.Equals("/api/v1/verification", StringComparison.OrdinalIgnoreCase)
-        || path.Equals("/api/v1/verification/cache", StringComparison.OrdinalIgnoreCase)
         || path.Equals("/api/v1/geoip", StringComparison.OrdinalIgnoreCase)
         || path.Equals("/api/v1/geoip/cache", StringComparison.OrdinalIgnoreCase);
 
@@ -710,35 +700,42 @@ public sealed class RestApiRouter
             : RestApiResponse.Json(200, RuleList.Of(_ruleEngine, rule, JsonOptions, _trafficMonitor.GetAllProcesses, _controlPlane), JsonOptions);
     }
 
-    private RestApiResponse GetHourlyStats(IReadOnlyDictionary<string, string> query)
+    private RestApiResponse GetStats(IReadOnlyDictionary<string, string> query, Storage.HistoryReport report)
     {
         // Read once: a service stop takes it away between two reads.
         if (_controlPlane.StatsProvider is not { } stats)
             return RestApiResponse.Error(503, "stats unavailable", JsonOptions);
 
-        var hours = GetInt(query, "hours", 24, 1, 24 * 365);
-        query.TryGetValue("processName", out var processName);
-        var entries = stats.GetHourlyStats(BlankToNull(ProcessNames.Normalize(processName)), hours);
-        return WantsCsv(query)
-            ? new RestApiResponse(200, FormatStatsCsv(entries), "text/csv; charset=utf-8")
+        int? Number(string key) => !query.TryGetValue(key, out var value) ? null
+            : int.TryParse(value, out var number) ? number : 0;
+
+        bool TryDate(string key, out DateOnly? date)
+        {
+            date = null;
+            if (!query.TryGetValue(key, out var value))
+                return true;
+            if (!DateOnly.TryParseExact(value, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var day))
+                return false;
+            date = day;
+            return true;
+        }
+
+        if (!TryDate("from", out var from) || !TryDate("to", out var to))
+            return RestApiResponse.Error(400, "invalid UTC date: use yyyy-MM-dd", JsonOptions);
+        var options = new Storage.HistoryQuery(query.GetValueOrDefault("processName"), query.GetValueOrDefault("processPath"),
+            Number("days"), Number("hours"), from, to, Number("limit"),
+            string.Equals(query.GetValueOrDefault("format"), "csv", StringComparison.OrdinalIgnoreCase));
+        if (options.Problem(report) is { } problem)
+            return RestApiResponse.Error(400, problem, JsonOptions);
+        if (report == Storage.HistoryReport.Top)
+            return RestApiResponse.Json(200, options.ReadTop(stats), JsonOptions);
+
+        var entries = options.ReadChart(stats, report);
+        return options.Csv
+            ? new RestApiResponse(200, "text/csv; charset=utf-8", FormatStatsCsv(entries))
             : RestApiResponse.Json(200, entries, JsonOptions);
     }
-
-    private RestApiResponse GetDailyStats(IReadOnlyDictionary<string, string> query)
-    {
-        if (_controlPlane.StatsProvider is not { } stats)
-            return RestApiResponse.Error(503, "stats unavailable", JsonOptions);
-
-        var days = GetInt(query, "days", 30, 1, 3650);
-        query.TryGetValue("processName", out var processName);
-        var entries = stats.GetDailyStats(BlankToNull(ProcessNames.Normalize(processName)), days);
-        return WantsCsv(query)
-            ? new RestApiResponse(200, FormatStatsCsv(entries), "text/csv; charset=utf-8")
-            : RestApiResponse.Json(200, entries, JsonOptions);
-    }
-
-    private static bool WantsCsv(IReadOnlyDictionary<string, string> query) =>
-        query.TryGetValue("format", out var format) && format.Equals("csv", StringComparison.OrdinalIgnoreCase);
 
     internal static string FormatStatsCsv(IReadOnlyList<Storage.TrafficStatEntry> entries)
     {
@@ -782,25 +779,6 @@ public sealed class RestApiRouter
         {
             return RestApiResponse.Error(503, ex.Message, JsonOptions);
         }
-    }
-
-    private RestApiResponse GetTopProcesses(IReadOnlyDictionary<string, string> query)
-    {
-        if (_controlPlane.StatsProvider is not { } stats)
-            return RestApiResponse.Error(503, "stats unavailable", JsonOptions);
-
-        var days = GetInt(query, "days", 7, 1, 3650);
-        var limit = GetInt(query, "limit", 20, 1, 200);
-        return RestApiResponse.Json(200, stats.GetTopProcesses(days, limit), JsonOptions);
-    }
-
-    private async Task<RestApiResponse> VerifyProcessAsync(IReadOnlyDictionary<string, string> query, CancellationToken ct)
-    {
-        if (!query.TryGetValue("path", out var processPath) || string.IsNullOrWhiteSpace(processPath))
-            return RestApiResponse.Error(400, "path query parameter is required", JsonOptions);
-
-        var result = await _processVerifier.VerifyFileAsync(processPath, ct).ConfigureAwait(false);
-        return RestApiResponse.Json(200, result, JsonOptions);
     }
 
     private async Task<RestApiResponse> ResolveGeoIpAsync(IReadOnlyDictionary<string, string> query, CancellationToken ct)
@@ -852,7 +830,4 @@ public sealed class RestApiRouter
         && (raw.Equals("1", StringComparison.OrdinalIgnoreCase)
             || raw.Equals("true", StringComparison.OrdinalIgnoreCase)
             || raw.Equals("yes", StringComparison.OrdinalIgnoreCase));
-
-    private static string? BlankToNull(string? value) =>
-        string.IsNullOrWhiteSpace(value) ? null : value;
 }

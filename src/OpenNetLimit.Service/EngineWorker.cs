@@ -9,7 +9,6 @@ using OpenNetLimit.Engine.RateLimiting;
 using OpenNetLimit.Engine.Rules;
 using OpenNetLimit.Service.Control;
 using OpenNetLimit.Service.IPC;
-using OpenNetLimit.Service.Plugins;
 using OpenNetLimit.Service.Storage;
 
 namespace OpenNetLimit.Service;
@@ -19,9 +18,7 @@ public class EngineWorker : BackgroundService
     internal const string UnloadingReason = EngineLifecycleController.UnloadingReason;
     internal const string LoadingReason = EngineLifecycleController.LoadingReason;
 
-    internal static readonly string DefaultDataDir = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-        "OpenNetLimit");
+    internal static readonly string DefaultDataDir = Core.DataLocation.EngineDirectory;
 
     private readonly IPacketInterceptor _interceptor;
     private readonly IRuleEngine _ruleEngine;
@@ -34,10 +31,9 @@ public class EngineWorker : BackgroundService
     private readonly AskGate? _askGate;
     private readonly INetworkWatcher? _network;
     private readonly AuthenticodeSignerCache? _signerCache;
-    private readonly Func<CancellationToken, Task> _runControlPipe;
+    private readonly WorkerControlPipe _pipe;
     private readonly Func<bool> _isAdmin;
     private readonly BandwidthAlertTracker _alertTracker;
-    private readonly PluginManager _pluginManager;
     private readonly ControlPlaneState _controlPlane;
     private readonly ILogger<EngineWorker> _logger;
 
@@ -121,7 +117,6 @@ public class EngineWorker : BackgroundService
         ITrafficMonitor trafficMonitor,
         PipeServer pipeServer,
         BandwidthAlertTracker alertTracker,
-        PluginManager pluginManager,
         ControlPlaneState controlPlane,
         DriverUnloader driverUnloader,
         IServiceHosts serviceHosts,
@@ -131,18 +126,10 @@ public class EngineWorker : BackgroundService
         IProcessFamilies families,
         ILogger<EngineWorker> logger)
         : this(interceptor, ruleEngine, rateLimiter, flowTracker, trafficMonitor, pipeServer.StartAsync,
-            alertTracker, pluginManager, controlPlane, logger, DefaultDataDir, IsRunningAsAdmin, driverUnloader,
+            alertTracker, controlPlane, logger, DefaultDataDir, IsRunningAsAdmin, driverUnloader,
             serviceHosts, askGate, network, signerCache: signerCache, families: families)
     {
-        // Nothing can ask the service while another program holds its pipe's name, so why goes in
-        // last-error.txt too.
-        pipeServer.NameTakenChanged = reason =>
-        {
-            if (reason is null)
-                _stateStore.ClearLastError("pipe");
-            else
-                _stateStore.RecordLastError("pipe", reason);
-        };
+        pipeServer.NameTakenChanged = _pipe.NameTakenChanged;
     }
 
     internal EngineWorker(
@@ -153,7 +140,6 @@ public class EngineWorker : BackgroundService
         ITrafficMonitor trafficMonitor,
         Func<CancellationToken, Task> runControlPipe,
         BandwidthAlertTracker alertTracker,
-        PluginManager pluginManager,
         ControlPlaneState controlPlane,
         ILogger<EngineWorker> logger,
         string dataDir,
@@ -178,9 +164,7 @@ public class EngineWorker : BackgroundService
         _lineFollower = new LineFollower(rateLimiter, trafficMonitor, () => interceptor.IsRunning);
         _flowTracker = flowTracker;
         _trafficMonitor = trafficMonitor;
-        _runControlPipe = runControlPipe;
         _alertTracker = alertTracker;
-        _pluginManager = pluginManager;
         _controlPlane = controlPlane;
         _controlPlane.Signers = signerCache;
         _logger = logger;
@@ -189,6 +173,7 @@ public class EngineWorker : BackgroundService
 
         driverBlockWatch ??= new DriverBlockWatch(logger);
         _stateStore = new StateFileStore(dataDir, controlPlane, logger);
+        _pipe = new WorkerControlPipe(runControlPipe, _stateStore, logger);
         _maintenance = new PeriodicMaintenanceRunner(
             trafficMonitor, flowTracker, alertTracker, controlPlane, _stateStore.StatsDbPath,
             () => _quotaTracker, () => _reconciler, SaveQuotas, driverBlockWatch, logger, WatchProgramsAsync);
@@ -211,7 +196,7 @@ public class EngineWorker : BackgroundService
         {
             _stateStore.ClearLastError();
             _stateStore.EnsureDataDirectory();
-            LoadState(_shutdown.Token);
+            LoadState();
         }
         else
         {
@@ -229,8 +214,7 @@ public class EngineWorker : BackgroundService
         _controlPlane.PcLimitInForceProvider = () => _rateLimiter.PcLimit;
         _controlPlane.PcLimitHandler = SetPcLimit;
         _controlPlane.PcLimitChangeHandler = ChangePcLimit;
-        _controlPlane.HistoryRetentionProvider = () => _maintenance.RetentionStatus;
-        _controlPlane.HistoryRetentionHandler = ChangeHistoryRetention;
+        _maintenance.BindHistoryRetention(_stateStore);
         _controlPlane.LimitOverrunsProvider = _trafficMonitor.GetLimitOverruns;
         _controlPlane.FollowingLineProvider = () => _lineFollower.Status;
         _controlPlane.OpenConnectionsProvider = _interceptor.GetOpenConnections;
@@ -285,7 +269,7 @@ public class EngineWorker : BackgroundService
 
         // The control pipe stays up even when the engine can't start. Without it the app
         // could only report "Service not running" and never the reason.
-        _ = Task.Run(() => RunPipeServer(stoppingToken), stoppingToken);
+        _ = Task.Run(() => _pipe.RunAsync(stoppingToken), stoppingToken);
         _logger.LogInformation("IPC pipe server started");
 
         try
@@ -365,7 +349,7 @@ public class EngineWorker : BackgroundService
 
     internal static TimeSpan UntilNextMinute(DateTime now) => PeriodicMaintenanceRunner.UntilNextMinute(now);
 
-    private void LoadState(CancellationToken stoppingToken)
+    private void LoadState()
     {
         _quotaTracker = new QuotaTracker(
             _ruleEngine,
@@ -405,22 +389,13 @@ public class EngineWorker : BackgroundService
         _alertTracker.OnRulesChanged += SaveAlerts;
 
         _quotaTracker.OnQuotaWarning += (name, state) =>
-        {
             _logger.LogWarning("Quota warning for {Process}: {Percent}% used ({Used}/{Limit} bytes)",
                 name, state.PercentUsed, state.UsedBytes, state.LimitBytes);
-            DispatchPluginEvent("quota.warning", state, stoppingToken);
-        };
         _quotaTracker.OnQuotaExceeded += (name, state) =>
-        {
             _logger.LogWarning("Quota exceeded for {Process}: {Used}/{Limit} bytes — action: {Action}",
                 name, state.UsedBytes, state.LimitBytes, state.Action);
-            DispatchPluginEvent("quota.exceeded", state, stoppingToken);
-        };
         _alertTracker.OnAlert += alert =>
-        {
             _logger.LogWarning("Bandwidth alert: {Message}", alert.Message);
-            DispatchPluginEvent("alert.triggered", alert, stoppingToken);
-        };
 
         // First, so saved quotas are in before anything can run the first quota update.
         _stateStore.LoadQuotas(_quotaTracker);
@@ -437,7 +412,6 @@ public class EngineWorker : BackgroundService
         _stateStore.LoadAskMode(_askGate);
         UpdateAskMetered();
         _autoPauseWatcher.SetConfig(_stateStore.LoadAutoPauseConfig());
-        LoadPlugins();
         StartQuotaCounts();
         _families?.Refresh();
         _reconciler.Reconcile();
@@ -455,7 +429,7 @@ public class EngineWorker : BackgroundService
         return false;
     }
 
-    private static bool IsRunningAsAdmin()
+    internal static bool IsRunningAsAdmin()
     {
         using var identity = WindowsIdentity.GetCurrent();
         var principal = new WindowsPrincipal(identity);
@@ -906,27 +880,6 @@ public class EngineWorker : BackgroundService
         return result;
     }
 
-    private HistoryRetentionStatus ChangeHistoryRetention(HistoryRetentionChange change)
-    {
-        var before = _stateStore.UpdateHistoryRetention(
-            () => _maintenance.RetentionStatus.Retention, change, _maintenance.SetRetention);
-        return _maintenance.RetentionStatus with { Previous = before };
-    }
-
-    private void LoadPlugins()
-    {
-        try
-        {
-            var plugins = _pluginManager.Reload();
-            _logger.LogInformation("Loaded {Count} plugins", plugins.Count);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to load plugins");
-            _stateStore.RecordLastError("plugins", $"Failed to load plugins: {ex.Message}");
-        }
-    }
-
     private void StartQuotaCounts()
     {
         try
@@ -939,15 +892,6 @@ public class EngineWorker : BackgroundService
             // Its own key: "quotas" holds a failed load of quotas.json, which this would hide.
             _stateStore.RecordLastError("quota-start", $"Failed to start quota counts: {ex.Message}");
         }
-    }
-
-    private void DispatchPluginEvent(string eventType, object payload, CancellationToken ct)
-    {
-        _ = Task.Run(async () =>
-        {
-            try { await _pluginManager.DispatchAsync(eventType, payload, ct); }
-            catch (OperationCanceledException) { }
-        }, CancellationToken.None);
     }
 
     private async Task ShutdownGracefully()
@@ -971,32 +915,5 @@ public class EngineWorker : BackgroundService
             _maintenance.FlushAndDisposeStatsDb();
         });
         _logger.LogInformation("OpenNetLimit engine stopped");
-    }
-
-    private async Task RunPipeServer(CancellationToken ct)
-    {
-        int consecutiveFailures = 0;
-        while (!ct.IsCancellationRequested)
-        {
-            try
-            {
-                await _runControlPipe(ct);
-                break;
-            }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
-            catch (Exception ex)
-            {
-                consecutiveFailures++;
-                var delay = Math.Min(1000 * (1 << Math.Min(consecutiveFailures - 1, 5)), 30_000);
-                _logger.LogError(ex, "IPC pipe server crashed (attempt {Attempt}), restarting in {Delay}ms",
-                    consecutiveFailures, delay);
-                _stateStore.RecordLastError("pipe", $"IPC pipe server crashed: {ex.Message}");
-                try { await Task.Delay(delay, ct); }
-                catch (OperationCanceledException) { break; }
-            }
-        }
     }
 }

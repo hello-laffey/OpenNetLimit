@@ -13,6 +13,7 @@ internal static class OsSocketTable
 {
     private const int AfInet = 2;
     private const int AfInet6 = 23;
+    private const int TcpTableOwnerPidListener = 3;
     private const int TcpTableOwnerPidAll = 5;
     private const int UdpTableOwnerPid = 1;
     private const uint NoError = 0;
@@ -30,20 +31,25 @@ internal static class OsSocketTable
     [DllImport("iphlpapi.dll")]
     private static extern uint GetExtendedUdpTable(byte[]? table, ref int size, bool sort, int addressFamily, int tableClass, uint reserved);
 
-    public static IReadOnlyList<OpenSocket> Read()
+    public static IReadOnlyList<OpenSocket> Read() => Read(TcpTableOwnerPidAll);
+
+    /// <summary>Only listening TCP sockets. UDP has no listen state, so return its bindings.</summary>
+    public static IReadOnlyList<OpenSocket> ReadListeners() => Read(TcpTableOwnerPidListener);
+
+    private static IReadOnlyList<OpenSocket> Read(int tcpTableClass)
     {
         var sockets = new List<OpenSocket>();
-        ReadTcp(AfInet, sockets);
-        ReadTcp(AfInet6, sockets);
+        ReadTcp(AfInet, sockets, tcpTableClass);
+        ReadTcp(AfInet6, sockets, tcpTableClass);
         ReadUdp(AfInet, sockets);
         ReadUdp(AfInet6, sockets);
         return sockets;
     }
 
-    private static void ReadTcp(int family, List<OpenSocket> sockets)
+    private static void ReadTcp(int family, List<OpenSocket> sockets, int tableClass)
     {
         var table = Fetch((byte[]? buffer, ref int size) =>
-            GetExtendedTcpTable(buffer, ref size, false, family, TcpTableOwnerPidAll, 0));
+            GetExtendedTcpTable(buffer, ref size, false, family, tableClass, 0));
         if (family == AfInet)
             ParseRows(table, Tcp4RowSize, sockets, static row => new OpenSocket(
                 TransportProtocol.Tcp, new IPAddress(row.Slice(4, 4)), Port(row.Slice(8, 4)), Dword(row.Slice(20, 4))));

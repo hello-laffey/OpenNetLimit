@@ -20,6 +20,7 @@ public enum WindowCloseAction
 public sealed record UiPreferencesData
 {
     public bool CloseToTray { get; init; }
+    public bool PortableMonitorOnly { get; init; } = true;
     public bool UseBitsPerSecond { get; init; }
 
     /// <summary>The text size picked in Settings. Null until one is, which follows Windows' own.</summary>
@@ -37,6 +38,7 @@ public sealed record UiPreferencesData
 
     /// <summary>Whether the small window with the speeds was open when the app last closed, so it opens again.</summary>
     public bool SpeedWindowOpen { get; init; }
+    public bool TaskbarSpeedOpen { get; init; }
 
     /// <summary>Where the speed window was last dragged to. Null until it's moved, which puts it in the bottom right corner.</summary>
     public double? SpeedWindowLeft { get; init; }
@@ -168,7 +170,7 @@ public static class UiPreferences
         return false;
     }
 
-    /// <param name="arguments">What the elevated copy carries on with, such as a running power watch.</param>
+    /// <param name="arguments">Arguments for the elevated process, such as the user's settings folder.</param>
     public static ProcessStartInfo? BuildElevationStartInfo(string? executablePath, IEnumerable<string>? arguments = null)
     {
         if (string.IsNullOrWhiteSpace(executablePath))

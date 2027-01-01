@@ -155,9 +155,9 @@ public static class RuleStandings
     public static string WhenText(DateTime start, DateTime localNow, CultureInfo culture) =>
         (start.Date - localNow.Date).Days switch
         {
-            0 => start.ToString("t", culture),
-            <= 7 => $"{start.ToString("ddd", culture)} {start.ToString("t", culture)}",
-            _ => start.ToString("g", culture)
+            0 => ClockText.Minutes(start),
+            <= 7 => start.ToString("ddd HH':'mm", culture),
+            _ => ClockText.WithDate(start, culture)
         };
 
     /// <param name="missesProgram">Why the rule doesn't reach the program asked about, or null when it does.</param>

@@ -32,15 +32,13 @@ public sealed class NotTheServiceException : Exception
 
     /// <summary>Another program answers on the service's REST port.</summary>
     internal static NotTheServiceException OnPort(int port, string? programName, uint? processId) =>
-        new(programName, processId, Explain(programName, processId, $"REST port, {port}") + TunnelHint);
+        new(programName, processId, Explain(programName, processId, $"REST port, {port}"));
 
     /// <summary>The REST port isn't reserved for the service, so whoever answers there could be anyone.</summary>
     internal static NotTheServiceException NotReserved(int port) =>
         new(null, null, $"Windows lets any program on this PC answer on the OpenNetLimit service's REST port, {port}, so nothing "
             + "was sent to it. The service reserves the port when it starts. Restart it from an administrator PowerShell "
-            + "with: Restart-Service OpenNetLimit. If that doesn't help, its log says why." + TunnelHint);
-
-    private const string TunnelHint = " If the port is a tunnel to another PC, set OPENNETLIMIT_API_TUNNEL=1.";
+            + "with: Restart-Service OpenNetLimit. If that doesn't help, its log says why.");
 
     private static string Explain(string? programName, uint? processId, string what)
     {

@@ -8,6 +8,16 @@
 var
   RemoveData: Boolean;
 
+function ServiceDataPath: String;
+var
+  Root: String;
+begin
+  if RegQueryStringValue(HKLM64, 'SOFTWARE\OpenNetLimit', 'DataRoot', Root) and (Root <> '') then
+    Result := AddBackslash(Root) + 'Engine'
+  else
+    Result := ExpandConstant('{#DataFolder}');
+end;
+
 { Inno Setup has no pages for uninstalling, only the progress window. This one goes in that window
   before anything has been removed, and Cancel stops there. }
 <event('InitializeUninstallProgressForm')>
@@ -22,7 +32,7 @@ var
   CancelEnabled: Boolean;
   CancelResult, Answer: Integer;
 begin
-  if UninstallSilent or not DirExists(ExpandConstant('{#DataFolder}')) then
+  if UninstallSilent or not DirExists(ServiceDataPath) then
     Exit;
   Form := UninstallProgressForm;
 
@@ -38,7 +48,7 @@ begin
   Where.Width := Form.StatusLabel.Width;
   Where.AutoSize := False;
   Where.WordWrap := True;
-  Where.Caption := FmtMessage(CustomMessage('DataWhere'), [ExpandConstant('{#DataFolder}')]);
+  Where.Caption := FmtMessage(CustomMessage('DataWhere'), [ServiceDataPath]);
   Where.AdjustHeight;
 
   Box := TNewCheckBox.Create(Form);
@@ -102,6 +112,6 @@ begin
   if ExitCode = 2 then
     Message := CustomMessage('DataKeyLeft')
   else
-    Message := FmtMessage(CustomMessage('DataLeft'), [ExpandConstant('{#DataFolder}')]);
+    Message := FmtMessage(CustomMessage('DataLeft'), [ServiceDataPath]);
   SuppressibleMsgBox(Message, mbError, MB_OK, IDOK);
 end;

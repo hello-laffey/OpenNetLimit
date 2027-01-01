@@ -5,16 +5,18 @@ using OpenNetLimit.Core.Models;
 using OpenNetLimit.Engine.Monitoring;
 using OpenNetLimit.Engine.Rules;
 using OpenNetLimit.Service.API;
-using OpenNetLimit.Service.Security;
 using OpenNetLimit.Service.Storage;
 
 namespace OpenNetLimit.Service.Control;
 
 public sealed class ControlPlaneState
 {
+    public bool MonitorOnly { get; set; }
+
     public Func<DiagnosticInfo>? DiagnosticProvider { get; set; }
     public Func<IReadOnlyList<object>>? ConnectionLogProvider { get; set; }
     public TrafficStatsDb? StatsProvider { get; set; }
+    internal Action? ResetHistoryHandler { get; set; }
 
     /// <summary>What's wrong with the traffic history, for <see cref="DiagnosticInfo.HistoryProblem"/>. Null when nothing is.</summary>
     public string? HistoryProblem { get; set; }
@@ -144,8 +146,7 @@ public sealed class ControlPlaneState
     /// <summary>Turns the REST API on or off for <c>onl api</c> and Settings.</summary>
     public RestApiSwitch? RestApi { get; set; }
 
-    /// <summary>Saves or removes the VirusTotal key for <c>onl virustotal-key</c>.</summary>
-    public VirusTotalKeySettings? VirusTotalKeys { get; set; }
+    internal const string MonitorOnlyRefusal = "仅监控模式不支持此操作，请切换到完整模式后重试。";
 
     /// <summary>The times a limit didn't hold, for <see cref="DiagnosticInfo.LimitOverruns"/>.</summary>
     public Func<IReadOnlyList<LimitOverrun>>? LimitOverrunsProvider { get; set; }
@@ -243,6 +244,7 @@ public sealed class ControlPlaneState
     /// <summary>Stamps the history's state and non-secret integration status onto <paramref name="diag"/> and returns it.</summary>
     public DiagnosticInfo Stamp(DiagnosticInfo diag)
     {
+        diag.MonitorOnly = MonitorOnly;
         diag.HistoryProblem = HistoryProblem;
         diag.ProfileChoice = ProfileChoiceProvider?.Invoke();
         var kept = GetHistoryRetention();

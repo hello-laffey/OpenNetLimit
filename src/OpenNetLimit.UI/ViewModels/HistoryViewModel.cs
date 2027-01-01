@@ -5,6 +5,10 @@ using System.IO;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Windows.Data;
+using System.Windows.Markup;
+using System.Windows.Threading;
 using LiveChartsCore;
 using LiveChartsCore.Defaults;
 using LiveChartsCore.Painting;
@@ -19,6 +23,8 @@ namespace OpenNetLimit.UI.ViewModels;
 
 public enum HistorySpan
 {
+    Session = -1,
+    Custom = 0,
     Last24Hours = 1,
     Last7Days = 7,
     Last30Days = 30,
@@ -26,29 +32,21 @@ public enum HistorySpan
     Last12Months = 365
 }
 
-public sealed class TopApplicationRow
-{
-    public string ProcessName { get; init; } = string.Empty;
-    public long BytesReceived { get; init; }
-    public long BytesSent { get; init; }
-    public long TotalBytes => BytesReceived + BytesSent;
-    public double SharePercent { get; init; }
-
-    public string DownloadedDisplay => ByteFormatting.FormatBytes(BytesReceived);
-    public string UploadedDisplay => ByteFormatting.FormatBytes(BytesSent);
-    public string TotalDisplay => ByteFormatting.FormatBytes(TotalBytes);
-    public string ShareDisplay => string.Create(ByteFormatting.Numbers, $"{SharePercent:0.0}%");
-}
-
 public class HistoryViewModel : INotifyPropertyChanged, IDisposable
 {
     private readonly Func<string, Task<string?>> _sendCommand;
     private readonly Func<bool> _isConnected;
+    private readonly DispatcherTimer _refreshTimer = new() { Interval = TimeSpan.FromSeconds(10) };
+    private bool _refreshing;
     private CancellationTokenSource? _loadCts;
+    private readonly HistoryProgramCache _metadata = new();
+    private int _chartRequest;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Converters = { new EnumNameOrNumberConverter() }
     };
 
     private readonly ObservableCollection<ObservableValue> _receivedPoints = [];
@@ -83,34 +81,61 @@ public class HistoryViewModel : INotifyPropertyChanged, IDisposable
 
     public Axis[] HistoryXAxes { get; }
 
-    public ObservableCollection<TopApplicationRow> TopApplications { get; } = [];
+    private readonly List<TopApplicationRow> _rows = [];
+    public IReadOnlyList<TopApplicationRow> TopApplications => _rows;
+    public ICollectionView TopApplicationsView => CollectionViewSource.GetDefaultView(_rows);
 
     public bool HasTopApplications => TopApplications.Count > 0;
+    private List<TopEntry> _topEntries = [];
+    private long? _totalBytes;
+    public string? AllAppsTotal => !HasTopApplications ? null
+        : _totalBytes is long total ? ByteFormatting.FormatBytes(total) : "—";
 
-    private bool _loading;
+    private bool _isExternal;
+    public bool IsExternal
+    {
+        get => _isExternal;
+        set
+        {
+            if (!SetField(ref _isExternal, value))
+                return;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsAppUsage)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(MetricHint)));
+            // Both replies carry both measurements. Keep the range, sort and chart selection in place.
+            ApplyTopEntries(_topEntries, background: true);
+            if (!IsSession)
+                Show(_shown, _shownSpan);
+        }
+    }
+
+    public bool IsAppUsage
+    {
+        get => !IsExternal;
+        set { if (value) IsExternal = false; }
+    }
+
+    public string MetricHint => LocalizationManager.Text(IsExternal ? "History_ExternalHint" : "History_AppUsageHint");
+
+    private bool _loadingChart;
+    private bool _loadingTop;
     private bool _chartFailed;
     private bool _topFailed;
 
-    public bool IsLoadingChart => _loading && !HasChartData;
-    public bool IsLoadingTop => _loading && !HasTopApplications;
+    public bool IsLoadingChart => _loadingChart && !HasChartData;
+    public bool IsLoadingTop => _loadingTop && !HasTopApplications;
 
-    /// <summary>Why the chart has nothing to show, or null while it has something or is loading.</summary>
-    public string? ChartEmptyText => HasChartData || _loading ? null
-        : EmptyReason(_chartFailed) ?? LocalizationManager.Text("History_ChartEmpty");
+    public string? ChartEmptyText => IsSession || HasChartData || _loadingChart || !_isConnected() ? null
+        : EmptyReason(_chartFailed) ?? LocalizationManager.Text(_shown.Count > 0 ? "History_ExternalUnknown" : "History_ChartEmpty");
 
-    public string? TopEmptyText => HasTopApplications || _loading ? null
-        : EmptyReason(_topFailed) ?? LocalizationManager.Text("History_TopAppsEmpty");
+    public string? TopEmptyText => HasTopApplications || _loadingTop ? null
+        : EmptyReason(_topFailed) ?? LocalizationManager.Text(IsSession ? "History_SessionEmpty"
+            : IncludesToday ? "History_WaitingForTraffic" : "History_TopAppsEmpty");
 
     private string? EmptyReason(bool failed) =>
-        !_isConnected() && !MarketingCapture.IsEnabled ? LocalizationManager.Text("Empty_NotConnected")
+        InvalidRange ? LocalizationManager.Text("History_InvalidRange")
+        : !_isConnected() ? LocalizationManager.Text("Empty_NotConnected")
         : failed ? LocalizationManager.Text("History_LoadFailed")
         : null;
-
-    private void SetLoading(bool loading)
-    {
-        _loading = loading;
-        OnStateChanged();
-    }
 
     internal void OnStateChanged()
     {
@@ -118,10 +143,9 @@ public class HistoryViewModel : INotifyPropertyChanged, IDisposable
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
     }
 
-    private static string AllProcessesLabel => LocalizationManager.Text("History_AllProcesses");
-    private bool _isAllSelected = true;
+    public XmlLanguage DateLanguage => XmlLanguage.GetLanguage(CultureInfo.CreateSpecificCulture(LocalizationManager.CurrentCultureCode).IetfLanguageTag);
 
-    public bool HasChartData => _shown.Count > 0;
+    public bool HasChartData { get; private set; }
 
     /// <summary>
     /// How much of what the chart shows went over the internet and how much stayed on the local
@@ -131,14 +155,32 @@ public class HistoryViewModel : INotifyPropertyChanged, IDisposable
     {
         get
         {
-            if (_shown.Count == 0)
-                return LocalizationManager.Text("History_Subtitle");
-            var total = _shown.Sum(e => e.BytesReceived + e.BytesSent);
+            if (!HasChartData)
+                return string.Empty;
+            long total = 0, internet = 0, external = 0, local = 0, proxy = 0, repeated = 0;
+            foreach (var entry in _shown)
+            {
+                total += entry.BytesReceived + entry.BytesSent;
+                internet += (entry.InternetBytesReceived ?? 0) + (entry.InternetBytesSent ?? 0);
+                external += entry.Usage(external: true).Total ?? 0;
+                local += (entry.LocalBytesReceived ?? 0) + (entry.LocalBytesSent ?? 0);
+                proxy += entry.ProxyBytesReceived + entry.ProxyBytesSent;
+                repeated += entry.RepeatedBytesReceived + entry.RepeatedBytesSent;
+            }
+
+            var older = total - internet - local;
+            // ALL already excludes VPN repeats from raw bytes; a selected app includes them in its internet split.
+            repeated += internet - external;
+            if (IsExternal || proxy > 0 || repeated > 0)
+            {
+                var breakdown = IsExternal
+                    ? LocalizationManager.Format("History_ExternalTotal", ByteFormatting.FormatBytes(external))
+                    : LocalizationManager.Format("History_AppBreakdown", ByteFormatting.FormatBytes(external),
+                        ByteFormatting.FormatBytes(local), ByteFormatting.FormatBytes(proxy), ByteFormatting.FormatBytes(repeated));
+                return older > 0 ? LocalizationManager.Format("History_WithUnknown", breakdown, ByteFormatting.FormatBytes(older)) : breakdown;
+            }
             if (_shown.All(e => e.InternetBytesReceived is null))
                 return LocalizationManager.Format("History_NotSplit", ByteFormatting.FormatBytes(total));
-            var internet = _shown.Sum(e => (e.InternetBytesReceived ?? 0) + (e.InternetBytesSent ?? 0));
-            var local = _shown.Sum(e => (e.LocalBytesReceived ?? 0) + (e.LocalBytesSent ?? 0));
-            var older = total - internet - local;
             return older > 0
                 ? LocalizationManager.Format("History_SplitWithOlder", ByteFormatting.FormatBytes(internet),
                     ByteFormatting.FormatBytes(local), ByteFormatting.FormatBytes(older))
@@ -146,31 +188,84 @@ public class HistoryViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
-    private ObservableCollection<string> _processNames = [AllProcessesLabel];
-    public ObservableCollection<string> ProcessNames
-    {
-        get => _processNames;
-        set => SetField(ref _processNames, value);
-    }
-
-    private string _selectedProcess = AllProcessesLabel;
+    public IReadOnlyList<HistoryTarget> Targets { get; private set; } = [HistoryTarget.All];
+    private HistoryTarget _selectedTarget = HistoryTarget.All;
     private bool _updatingProcessList;
-    public string SelectedProcess
+
+    public HistoryTarget SelectedTarget
     {
-        get => _selectedProcess;
+        get => _selectedTarget;
         set
         {
-            if (_updatingProcessList)
+            // WPF briefly clears the selection as a new list is published.
+            if (_updatingProcessList || value is null || !SetField(ref _selectedTarget, value))
                 return;
-            var all = AllProcessesLabel;
-            bool isAll = string.IsNullOrWhiteSpace(value)
-                || value.Equals("ALL", StringComparison.OrdinalIgnoreCase)
-                || value.Equals(all, StringComparison.OrdinalIgnoreCase);
-            var normalized = isAll ? all : value;
-            _isAllSelected = isAll;
-            if (SetField(ref _selectedProcess, normalized))
-                _ = LoadDataAsync();
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedApplication)));
+            if (!IsSession && _isConnected() && !InvalidRange)
+                _ = LoadChartAsync(_loadCts?.Token ?? CancellationToken.None);
         }
+    }
+
+    public TopApplicationRow? SelectedApplication
+    {
+        get => _rows.FirstOrDefault(row => row.Target.Matches(_selectedTarget));
+        set
+        {
+            if (value is not null)
+                SelectedTarget = value.Target;
+        }
+    }
+
+    private DateTime? _rangeStart = DateTime.UtcNow.Date;
+    private DateTime? _rangeEnd = DateTime.UtcNow.Date;
+
+    public DateTime? RangeStart
+    {
+        get => _rangeStart;
+        set
+        {
+            if (SetField(ref _rangeStart, value?.Date))
+                UseCustomRange();
+        }
+    }
+
+    public DateTime? RangeEnd
+    {
+        get => _rangeEnd;
+        set
+        {
+            if (SetField(ref _rangeEnd, value?.Date))
+                UseCustomRange();
+        }
+    }
+
+    public bool IsCustom
+    {
+        get => _selectedSpan == HistorySpan.Custom;
+        set
+        {
+            if (value) SelectedSpan = HistorySpan.Custom;
+        }
+    }
+
+    private bool InvalidRange => IsCustom && (RangeStart is null || RangeEnd is null || RangeStart > RangeEnd);
+
+    private bool IncludesToday
+    {
+        get
+        {
+            if (!IsCustom) return true;
+            var today = DateTime.UtcNow.Date;
+            return RangeStart <= today && today <= RangeEnd;
+        }
+    }
+
+    private void UseCustomRange()
+    {
+        if (IsCustom)
+            _ = LoadDataAsync();
+        else
+            IsCustom = true;
     }
 
     private HistorySpan _selectedSpan = HistorySpan.Last24Hours;
@@ -187,7 +282,13 @@ public class HistoryViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
-    public int SpanDays => (int)_selectedSpan;
+    public bool IsSession
+    {
+        get => _selectedSpan == HistorySpan.Session;
+        set { if (value) SelectedSpan = HistorySpan.Session; }
+    }
+
+    public bool HasTimeline => !IsSession;
 
     public bool Is24Hours
     {
@@ -264,40 +365,16 @@ public class HistoryViewModel : INotifyPropertyChanged, IDisposable
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TwelveMonthsHint)));
     }
 
-    public bool IsHourly
-    {
-        get => _selectedSpan == HistorySpan.Last24Hours;
-        set
-        {
-            if (value && _selectedSpan != HistorySpan.Last24Hours)
-                SelectedSpan = HistorySpan.Last24Hours;
-            else if (!value && _selectedSpan == HistorySpan.Last24Hours)
-                SelectedSpan = HistorySpan.Last30Days;
-        }
-    }
-
-    public bool IsDaily
-    {
-        get => !IsHourly;
-        set
-        {
-            if (value && _selectedSpan == HistorySpan.Last24Hours)
-                SelectedSpan = HistorySpan.Last30Days;
-            else if (!value && _selectedSpan != HistorySpan.Last24Hours)
-                SelectedSpan = HistorySpan.Last24Hours;
-        }
-    }
-
     private void OnSpanChanged()
     {
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SpanDays)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsSession)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasTimeline)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsCustom)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Is24Hours)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Is7Days)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Is30Days)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Is90Days)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Is12Months)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsHourly)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsDaily)));
     }
 
     /// <summary>What the chart shows, kept for Export, and the range it covers: hours for a day, months for a year, days for the rest.</summary>
@@ -305,12 +382,11 @@ public class HistoryViewModel : INotifyPropertyChanged, IDisposable
     private HistorySpan _shownSpan = HistorySpan.Last24Hours;
     private bool ShownHourly => _shownSpan == HistorySpan.Last24Hours;
 
-    /// <summary>The chart shows a range, so there's something to save.</summary>
-    public bool CanExport => _shown.Count > 0;
+    public bool CanExport => IsSession ? HasTopApplications : _shown.Count > 0;
 
-    /// <summary>The file name Export suggests, which says whether the rows are hours, days or months.</summary>
     public string ExportFileName => _shownSpan switch
     {
+        HistorySpan.Session => "opennetlimit-session.csv",
         HistorySpan.Last24Hours => "opennetlimit-history-hourly.csv",
         HistorySpan.Last12Months => "opennetlimit-history-monthly.csv",
         _ => "opennetlimit-history-daily.csv"
@@ -335,7 +411,7 @@ public class HistoryViewModel : INotifyPropertyChanged, IDisposable
         private set => SetField(ref _exportMessageIsError, value);
     }
 
-    private void Show(IReadOnlyList<HistoryEntry> entries, HistorySpan span)
+    internal void Show(IReadOnlyList<HistoryEntry> entries, HistorySpan span)
     {
         _shown = entries;
         _shownSpan = span;
@@ -354,13 +430,21 @@ public class HistoryViewModel : INotifyPropertyChanged, IDisposable
         _labels.Clear();
         _receivedPoints.Clear();
         _sentPoints.Clear();
-        var largest = _shown.Count == 0 ? 0 : _shown.Max(e => Math.Max(e.BytesReceived, e.BytesSent));
+        HasChartData = false;
+        long largest = 0;
+        foreach (var entry in _shown)
+        {
+            var usage = entry.Usage(IsExternal);
+            HasChartData |= usage.Total.HasValue;
+            largest = Math.Max(largest, Math.Max(usage.Down ?? 0, usage.Up ?? 0));
+        }
         var (unit, name) = ChartUnit(largest);
         foreach (var entry in _shown)
         {
             _labels.Add(FormatLabel(entry.Period, ShownHourly, TimeZoneInfo.Local));
-            _receivedPoints.Add(new ObservableValue(entry.BytesReceived / unit));
-            _sentPoints.Add(new ObservableValue(entry.BytesSent / unit));
+            var usage = entry.Usage(IsExternal);
+            _receivedPoints.Add(new ObservableValue(usage.Down / unit));
+            _sentPoints.Add(new ObservableValue(usage.Up / unit));
         }
         // The top grid line sits just over the tallest bar. The chart's own choice leaves a band empty above it.
         var step = AxisStep(largest / unit);
@@ -393,22 +477,23 @@ public class HistoryViewModel : INotifyPropertyChanged, IDisposable
     };
 
     /// <summary>
-    /// Saves the range the chart shows to <paramref name="path"/> as CSV, with times in this PC's
+    /// Saves session rankings or the chart range to <paramref name="path"/> as CSV, with times in this PC's
     /// time zone, then says where it went or why it didn't. UTF-8 with a byte
     /// order mark, so Excel reads names outside ASCII right.
     /// </summary>
     public async Task ExportToAsync(string path)
     {
-        var entries = _shown;
+        var count = IsSession ? _topEntries.Count : _shown.Count;
         try
         {
-            await File.WriteAllTextAsync(path, FormatCsv(entries, ShownHourly, TimeZoneInfo.Local),
+            var csv = IsSession ? FormatSessionCsv() : FormatCsv(_shown, ShownHourly, TimeZoneInfo.Local, IsExternal);
+            await File.WriteAllTextAsync(path, csv,
                 new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
             ExportMessageIsError = false;
             var file = Path.GetFileName(path);
-            ExportMessage = entries.Count == 1
+            ExportMessage = count == 1
                 ? LocalizationManager.Format("History_ExportedOne", file)
-                : LocalizationManager.Format("History_Exported", entries.Count, file);
+                : LocalizationManager.Format("History_Exported", count, file);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
@@ -427,6 +512,7 @@ public class HistoryViewModel : INotifyPropertyChanged, IDisposable
     {
         _sendCommand = sendCommand;
         _isConnected = isConnected;
+        _refreshTimer.Tick += async (_, _) => await RefreshCurrentAsync();
 
         HistorySeries =
         [
@@ -466,23 +552,12 @@ public class HistoryViewModel : INotifyPropertyChanged, IDisposable
             HistorySeries[1].Name = LocalizationManager.Text("History_Sent");
         }
 
-        var allLabel = AllProcessesLabel;
-        _updatingProcessList = true;
-        try
-        {
-            if (ProcessNames.Count > 0)
-                ProcessNames[0] = allLabel;
-            if (_isAllSelected)
-            {
-                _selectedProcess = allLabel;
-                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedProcess)));
-            }
-        }
-        finally
-        {
-            _updatingProcessList = false;
-        }
-
+        foreach (var row in _rows)
+            row.RefreshLabels();
+        UpdateTargets();
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AllAppsTotal)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(MetricHint)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DateLanguage)));
         ExportMessage = null;
         ExportMessageIsError = false;
         OnTwelveMonthsChanged();
@@ -490,88 +565,150 @@ public class HistoryViewModel : INotifyPropertyChanged, IDisposable
         OnStateChanged();
     }
 
-    internal void ApplyMarketingFixture()
+    // Daily chart and table use the same calendar boundaries even if a refresh straddles UTC midnight.
+    private sealed record Range(DateOnly? From = null, DateOnly? To = null, int? Days = null, int? Hours = null,
+        string? Process = null, string? ProcessPath = null);
+
+    private Range _range = new(Days: 1);
+
+    internal static DateOnly FirstDay(HistorySpan span, DateOnly today) => span == HistorySpan.Last12Months
+        ? new DateOnly(today.Year, today.Month, 1).AddMonths(-11)
+        : today.AddDays(1 - (int)span);
+
+    internal Task SetVisibleAsync(bool visible)
     {
-        double[] received = [420, 680, 930, 760, 1180, 1440, 1320, 1710, 1580, 1860];
-        double[] sent = [110, 160, 240, 180, 310, 380, 340, 460, 410, 520];
-
-        // 8 AM to 5 PM today, as the service would send them, so Export saves what the chart shows.
-        var entries = new List<HistoryEntry>();
-        for (int i = 0; i < received.Length; i++)
+        if (!visible || !_isConnected())
         {
-            var start = TimeZoneInfo.ConvertTimeToUtc(DateTime.Today.AddHours(8 + i), TimeZoneInfo.Local);
-            entries.Add(new HistoryEntry
-            {
-                ProcessName = "ALL",
-                Period = start.ToString("yyyy-MM-dd'T'HH", CultureInfo.InvariantCulture),
-                BytesReceived = (long)(received[i] * 1024 * 1024),
-                BytesSent = (long)(sent[i] * 1024 * 1024),
-                InternetBytesReceived = (long)(received[i] * 0.9 * 1024 * 1024),
-                InternetBytesSent = (long)(sent[i] * 0.9 * 1024 * 1024),
-                LocalBytesReceived = (long)(received[i] * 1024 * 1024) - (long)(received[i] * 0.9 * 1024 * 1024),
-                LocalBytesSent = (long)(sent[i] * 1024 * 1024) - (long)(sent[i] * 0.9 * 1024 * 1024)
-            });
+            _refreshTimer.Stop();
+            _loadCts?.Cancel();
+            return Task.CompletedTask;
         }
-        Show(entries, HistorySpan.Last24Hours);
+        if (_refreshTimer.IsEnabled)
+            return Task.CompletedTask;
 
-        ApplyTopEntries(
-        [
-            new TopEntry { ProcessName = "steam", TotalBytesReceived = 6_420L * 1024 * 1024, TotalBytesSent = 410L * 1024 * 1024 },
-            new TopEntry { ProcessName = "msedge", TotalBytesReceived = 3_180L * 1024 * 1024, TotalBytesSent = 890L * 1024 * 1024 },
-            new TopEntry { ProcessName = "OneDrive", TotalBytesReceived = 1_450L * 1024 * 1024, TotalBytesSent = 1_240L * 1024 * 1024 },
-            new TopEntry { ProcessName = "Teams", TotalBytesReceived = 830L * 1024 * 1024, TotalBytesSent = 570L * 1024 * 1024 }
-        ]);
+        _refreshTimer.Start();
+        return LoadDataAsync();
     }
 
-    public async Task LoadDataAsync()
+    // Match the service's save interval. A user request supersedes a tick, never the reverse.
+    internal async Task RefreshCurrentAsync()
     {
-        // Cancel and dispose any previous in-flight load to prevent
-        // interleaved chart updates and avoid leaking WaitHandles
-        var oldCts = _loadCts;
-        oldCts?.Cancel();
-        oldCts?.Dispose();
-        _loadCts = new CancellationTokenSource();
-        // Read now: once a newer load has disposed the source, asking it for the token throws.
-        var ct = _loadCts.Token;
+        if (!_refreshTimer.IsEnabled || !_isConnected() || _refreshing || _loadingChart || _loadingTop
+            || !IncludesToday || _loadCts is not { IsCancellationRequested: false } load)
+            return;
 
+        _refreshing = true;
+        try
+        {
+            await LoadRangeAsync(load.Token, background: true);
+        }
+        finally
+        {
+            _refreshing = false;
+        }
+    }
+
+    public Task LoadDataAsync()
+    {
+        if (!_isConnected() || InvalidRange)
+        {
+            Clear();
+            return Task.CompletedTask;
+        }
+
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+        _loadCts = new CancellationTokenSource();
+        return LoadRangeAsync(_loadCts.Token, background: false);
+    }
+
+    private async Task LoadRangeAsync(CancellationToken ct, bool background)
+    {
+        _loadingTop = !background;
+        string command;
+        if (IsSession)
+        {
+            if (!background)
+            {
+                ++_chartRequest;
+                _loadingChart = _chartFailed = false;
+                ApplyTopEntries([]);
+                Show([], HistorySpan.Session);
+            }
+            command = "STATS_SESSION";
+        }
+        else
+        {
+            var today = DateOnly.FromDateTime(DateTime.UtcNow);
+            var range = SelectedSpan switch
+            {
+                HistorySpan.Last24Hours => new Range(Days: 1),
+                HistorySpan.Custom => new Range(DateOnly.FromDateTime(RangeStart!.Value), DateOnly.FromDateTime(RangeEnd!.Value)),
+                _ => new Range(FirstDay(SelectedSpan, today), today)
+            };
+            if (!background && (_shownSpan == HistorySpan.Session || range != _range))
+                ApplyTopEntries([]);
+            _range = range;
+            await LoadChartAsync(ct, background);
+            if (ct.IsCancellationRequested) return;
+            command = $"STATS_TOP {JsonSerializer.Serialize(range, JsonOptions)}";
+        }
+
+        var response = await _sendCommand(command);
+        if (ct.IsCancellationRequested) return;
         if (!_isConnected())
         {
             Clear();
             return;
         }
-
-        SetLoading(true);
-        var span = _selectedSpan;
-        var now = DateTime.UtcNow;
-        var days = DaysBack(span, now);
-        var response = await _sendCommand(ChartCommand(span, days, _isAllSelected ? null : _selectedProcess));
-        if (ct.IsCancellationRequested) return;
-
-        var rawEntries = ReadList<HistoryEntry>(response);
-        _chartFailed = rawEntries is null;
-        Show(rawEntries is null ? [] : FilterEntriesForSpan(rawEntries, span, now), span);
-
-        await LoadTopApplicationsAsync(days, ct);
-        if (!ct.IsCancellationRequested)
-            SetLoading(false);
+        var entries = ReadList<TopEntry>(response);
+        _topFailed = entries is null;
+        _loadingTop = false;
+        ApplyTopEntries(entries ?? [], background);
+        OnStateChanged();
     }
 
-    /// <summary>
-    /// The days to ask the service for. 12 months starts on the first of a month, 11 months before
-    /// this one, so every bar is a whole month up to today.
-    /// </summary>
-    internal static int DaysBack(HistorySpan span, DateTime utcNow) => span == HistorySpan.Last12Months
-        ? (utcNow.Date - new DateTime(utcNow.Year, utcNow.Month, 1).AddMonths(-11)).Days
-        : (int)span;
-
-    /// <summary>The service answers a plain STATS_DAILY with 30 days, and further back only when it's told how far.</summary>
-    private static string ChartCommand(HistorySpan span, int days, string? process) => span switch
+    // Selecting a different row changes just the chart, never the denominator or the ranking.
+    private async Task LoadChartAsync(CancellationToken ct, bool background = false)
     {
-        HistorySpan.Last90Days or HistorySpan.Last12Months =>
-            $"STATS_DAILY {JsonSerializer.Serialize(new { process, days }, JsonOptions)}",
-        HistorySpan.Last24Hours => process is null ? "STATS_HOURLY" : $"STATS_HOURLY {process}",
-        _ => process is null ? "STATS_DAILY" : $"STATS_DAILY {process}"
-    };
+        var request = ++_chartRequest;
+        var span = SelectedSpan;
+        var target = SelectedTarget;
+        var query = (Is24Hours ? new Range(Hours: 24) : _range) with
+        {
+            Process = target.ProcessPath == string.Empty ? target.ProcessName : null,
+            ProcessPath = target.ProcessPath
+        };
+        _loadingChart = !background;
+        if (!background)
+            Show([], span);
+        var command = Is24Hours ? "STATS_HOURLY" : "STATS_DAILY";
+        var response = await _sendCommand($"{command} {JsonSerializer.Serialize(query, JsonOptions)}");
+        if (ct.IsCancellationRequested || request != _chartRequest) return;
+
+        var entries = ReadList<HistoryEntry>(response);
+        _chartFailed = entries is null;
+        _loadingChart = false;
+        if (span == HistorySpan.Last12Months && entries is not null)
+            entries = ByMonth(entries);
+        if (entries is not null && !string.IsNullOrEmpty(target.ProcessPath))
+            foreach (var entry in entries)
+                entry.ProcessPath = target.ProcessPath;
+        if (!background || entries is null || !_shown.SequenceEqual(entries))
+            Show(entries ?? [], span);
+    }
+
+    internal Task LoadMetadataAsync(TopApplicationRow row) =>
+        row.ReadMetadataAsync(_metadata, _loadCts?.Token ?? CancellationToken.None);
+
+    internal async Task<List<BandwidthRule>?> ReadRulesAsync()
+    {
+        var response = await _sendCommand("RULES");
+        var rules = ReadList<BandwidthRule>(response);
+        if (rules is null)
+            NoticeRaised?.Invoke(new Notice(RulesViewModel.ErrorOf(response) ?? LocalizationManager.Text("Rules_NoService"), true));
+        return rules;
+    }
 
     /// <summary>The list a reply holds, or null for no reply, an error, or anything else that isn't one.</summary>
     private static List<T>? ReadList<T>(string? reply)
@@ -588,148 +725,129 @@ public class HistoryViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
-    private async Task LoadTopApplicationsAsync(int days, CancellationToken ct)
-    {
-        var response = await _sendCommand(string.Create(CultureInfo.InvariantCulture, $"STATS_TOP {days}"));
-        if (ct.IsCancellationRequested) return;
-
-        var entries = ReadList<TopEntry>(response);
-        _topFailed = entries is null;
-        if (entries is null)
-            ClearTopApplications();
-        else
-            ApplyTopEntries(entries);
-    }
-
     public void Clear()
     {
+        if (!_isConnected())
+            _refreshTimer.Stop();
         _loadCts?.Cancel();
-        _loading = _chartFailed = _topFailed = false;
-        ClearTopApplications();
+        ++_chartRequest;
+        _loadingChart = _loadingTop = _chartFailed = _topFailed = false;
+        ApplyTopEntries([]);
         Show([], _selectedSpan);
     }
 
-    private void ClearTopApplications()
+    internal void ApplyTopEntries(List<TopEntry> entries, bool background = false)
     {
-        if (TopApplications.Count > 0)
+        _topEntries = entries;
+        var previousTotal = _totalBytes;
+        _totalBytes = RankEntries(entries, IsExternal);
+        // When only counters changed, keep the rows, file checks and open process picker in place.
+        var sameApps = background && entries.Count == _rows.Count;
+        for (int i = 0; sameApps && i < entries.Count; i++)
+            sameApps = entries[i].ProcessName == _rows[i].ProcessName
+                && (entries[i].ProcessPath ?? string.Empty) == _rows[i].Target.ProcessPath;
+        if (sameApps)
         {
-            TopApplications.Clear();
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasTopApplications)));
+            var changed = false;
+            for (int i = 0; i < entries.Count; i++)
+                changed |= _rows[i].UpdateTraffic(entries[i], _totalBytes);
+            if (changed && TopApplicationsView.SortDescriptions.Count > 0)
+                RefreshRows();
         }
+        else
+        {
+            BuildTopApplications(entries, _rows, _totalBytes);
+            RefreshRows();
+            UpdateTargets();
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasTopApplications)));
+            if (IsSession)
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanExport)));
+        }
+        if (!sameApps || previousTotal != _totalBytes)
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AllAppsTotal)));
     }
 
-    private void ApplyTopEntries(IReadOnlyList<TopEntry> entries)
+    private void RefreshRows()
     {
-        var rows = BuildTopApplications(entries);
-        TopApplications.Clear();
-        foreach (var row in rows)
-            TopApplications.Add(row);
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasTopApplications)));
-
-        var allLabel = AllProcessesLabel;
-        var names = new ObservableCollection<string> { allLabel };
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { allLabel, "ALL" };
-        foreach (var row in rows)
-        {
-            if (!string.IsNullOrWhiteSpace(row.ProcessName) && seen.Add(row.ProcessName))
-                names.Add(row.ProcessName);
-        }
-
-        // Keep exact-case parity with ProcessNames so WPF ComboBox doesn't push null
-        // when SQLite returns different casing (e.g. "Steam" vs "steam") across spans.
-        string? matched = _isAllSelected ? allLabel : null;
-        if (matched is null)
-        {
-            foreach (var name in names)
-            {
-                if (name.Equals(_selectedProcess, StringComparison.OrdinalIgnoreCase))
-                {
-                    matched = name;
-                    break;
-                }
-            }
-        }
-
-        if (matched is not null)
-        {
-            if (!string.Equals(matched, _selectedProcess, StringComparison.Ordinal))
-                _selectedProcess = matched;
-        }
-        else if (!string.IsNullOrWhiteSpace(_selectedProcess))
-        {
-            names.Add(_selectedProcess);
-        }
-
-        // Suppress WPF ComboBox transient SelectedItem=null write-backs during ItemsSource swap,
-        // then notify SelectedProcess so the ComboBox binds cleanly to the exact-cased item.
+        // A reset may briefly select a different row in a two-way bound DataGrid.
         try
         {
             _updatingProcessList = true;
-            ProcessNames = names;
+            TopApplicationsView.Refresh();
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedApplication)));
         }
         finally
         {
             _updatingProcessList = false;
         }
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedProcess)));
     }
 
-    internal static IReadOnlyList<TopApplicationRow> BuildTopApplications(IReadOnlyList<TopEntry> entries)
+    private void UpdateTargets()
     {
-        if (entries.Count == 0)
-            return [];
+        var targets = new List<HistoryTarget>(_rows.Count + 1) { HistoryTarget.All };
+        foreach (var row in _rows)
+            targets.Add(row.Target);
 
-        double grandTotal = 0;
-        foreach (var entry in entries)
+        // A previous selection outside this range remains available until the user changes it.
+        var matched = targets.Find(_selectedTarget.Matches);
+        if (matched is null)
+            targets.Add(_selectedTarget);
+        else
+            _selectedTarget = matched;
+        try
         {
-            var down = Math.Max(0L, entry.TotalBytesReceived);
-            var up = Math.Max(0L, entry.TotalBytesSent);
-            grandTotal += down + up;
+            _updatingProcessList = true;
+            Targets = targets;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Targets)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedTarget)));
         }
-
-        return entries
-            .Select(entry =>
-            {
-                var down = Math.Max(0L, entry.TotalBytesReceived);
-                var up = Math.Max(0L, entry.TotalBytesSent);
-                var total = down + up;
-                var share = grandTotal > 0 ? Math.Clamp(total * 100.0 / grandTotal, 0.0, 100.0) : 0.0;
-                return new TopApplicationRow
-                {
-                    ProcessName = entry.ProcessName,
-                    BytesReceived = down,
-                    BytesSent = up,
-                    SharePercent = share
-                };
-            })
-            .OrderByDescending(row => row.TotalBytes)
-            .ThenBy(row => row.ProcessName, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        finally
+        {
+            _updatingProcessList = false;
+        }
     }
 
-    internal static List<HistoryEntry> FilterEntriesForSpan(List<HistoryEntry> entries, HistorySpan span, DateTime utcNow)
-    {
-        if (span == HistorySpan.Last12Months)
-            return ByMonth(entries);
-        if (span != HistorySpan.Last7Days || entries.Count == 0)
-            return entries;
+    internal static IReadOnlyList<TopApplicationRow> BuildTopApplications(List<TopEntry> entries) =>
+        BuildTopApplications(entries, new List<TopApplicationRow>(entries.Count), RankEntries(entries, external: false));
 
-        var cutoff = utcNow.AddDays(-7).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var filtered = new List<HistoryEntry>(entries.Count);
+    // Raw service order can differ from either ranking. Preserve the fast path for already sorted replies.
+    private static long? RankEntries(List<TopEntry> entries, bool external)
+    {
+        long? total = null;
+        bool sorted = true;
+        for (int i = 0; i < entries.Count; i++)
+        {
+            var entry = entries[i];
+            entry.Ranked = entry.Usage(external);
+            if (entry.Ranked.Total is long bytes)
+                total = (total ?? 0) + bytes;
+            if (sorted && i > 0 && Compare(entries[i - 1], entry) > 0)
+                sorted = false;
+        }
+        if (!sorted)
+            entries.Sort(Compare);
+        return total;
+
+        static int Compare(TopEntry left, TopEntry right)
+        {
+            var byTotal = Nullable.Compare(right.Ranked.Total, left.Ranked.Total);
+            if (byTotal != 0) return byTotal;
+            var byName = StringComparer.OrdinalIgnoreCase.Compare(left.ProcessName, right.ProcessName);
+            return byName != 0 ? byName : StringComparer.OrdinalIgnoreCase.Compare(left.ProcessPath, right.ProcessPath);
+        }
+    }
+
+    private static List<TopApplicationRow> BuildTopApplications(List<TopEntry> entries, List<TopApplicationRow> rows, long? total)
+    {
+        rows.Clear();
+        rows.EnsureCapacity(entries.Count);
         foreach (var entry in entries)
         {
-            if (DateTime.TryParseExact(entry.Period, "yyyy-MM-dd", CultureInfo.InvariantCulture,
-                    DateTimeStyles.None, out _))
-            {
-                if (string.CompareOrdinal(entry.Period, cutoff) >= 0)
-                    filtered.Add(entry);
-            }
-            else
-            {
-                filtered.Add(entry);
-            }
+            var row = new TopApplicationRow { Target = new HistoryTarget(entry.ProcessName, entry.ProcessPath ?? string.Empty) };
+            row.UpdateTraffic(entry, total);
+            rows.Add(row);
         }
-        return filtered;
+        return rows;
     }
 
     /// <summary>Daily totals added up per month, as "2026-12". A year of days is too many bars to read.</summary>
@@ -745,7 +863,14 @@ public class HistoryViewModel : INotifyPropertyChanged, IDisposable
             InternetBytesReceived = SumOfSplit(month, day => day.InternetBytesReceived),
             InternetBytesSent = SumOfSplit(month, day => day.InternetBytesSent),
             LocalBytesReceived = SumOfSplit(month, day => day.LocalBytesReceived),
-            LocalBytesSent = SumOfSplit(month, day => day.LocalBytesSent)
+            LocalBytesSent = SumOfSplit(month, day => day.LocalBytesSent),
+            ExternalBytesReceived = SumOfSplit(month, day => day.ExternalBytesReceived ?? day.InternetBytesReceived),
+            ExternalBytesSent = SumOfSplit(month, day => day.ExternalBytesSent ?? day.InternetBytesSent),
+            ProxyBytesReceived = month.Sum(day => day.ProxyBytesReceived),
+            ProxyBytesSent = month.Sum(day => day.ProxyBytesSent),
+            RepeatedBytesReceived = month.Sum(day => day.RepeatedBytesReceived),
+            RepeatedBytesSent = month.Sum(day => day.RepeatedBytesSent),
+            IsProxy = month.Any(day => day.IsProxy)
         })
         .ToList();
 
@@ -755,8 +880,24 @@ public class HistoryViewModel : INotifyPropertyChanged, IDisposable
 
     private const string MonthFormat = "yyyy-MM";
 
+    private string FormatSessionCsv()
+    {
+        var csv = new StringBuilder("process_name,process_path,view,view_received,view_sent,view_total\r\n");
+        foreach (var entry in _topEntries)
+        {
+            csv.Append(CsvText(entry.ProcessName)).Append(',')
+                .Append(CsvText(entry.ProcessPath ?? string.Empty))
+                .Append(IsExternal ? ",external," : ",application,")
+                .Append(entry.Ranked.Down?.ToString(CultureInfo.InvariantCulture)).Append(',')
+                .Append(entry.Ranked.Up?.ToString(CultureInfo.InvariantCulture)).Append(',')
+                .Append(entry.Ranked.Total?.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
+        }
+        return csv.ToString();
+    }
+
     private const string CsvHeader = "process_name,period_utc,start_local,end_local,bytes_received,bytes_sent,"
-        + "internet_received,internet_sent,local_received,local_sent";
+        + "internet_received,internet_sent,local_received,local_sent,process_path,"
+        + "proxy_received,proxy_sent,is_proxy,external_received,external_sent,view,view_received,view_sent";
 
     /// <summary>
     /// The entries as CSV: the service's own columns (its <c>?format=csv</c>) plus when each
@@ -764,7 +905,7 @@ public class HistoryViewModel : INotifyPropertyChanged, IDisposable
     /// days, so a day runs from the hour UTC midnight is here to the same hour the next day.
     /// Text a spreadsheet would run as a formula is written as text, like the service does.
     /// </summary>
-    internal static string FormatCsv(IReadOnlyList<HistoryEntry> entries, bool hourly, TimeZoneInfo zone)
+    internal static string FormatCsv(IReadOnlyList<HistoryEntry> entries, bool hourly, TimeZoneInfo zone, bool external = false)
     {
         var csv = new StringBuilder(CsvHeader).Append("\r\n");
         foreach (var entry in entries)
@@ -776,10 +917,22 @@ public class HistoryViewModel : INotifyPropertyChanged, IDisposable
                 .Append(span is { } end ? LocalText(end.End) : string.Empty).Append(',')
                 .Append(entry.BytesReceived.ToString(CultureInfo.InvariantCulture)).Append(',')
                 .Append(entry.BytesSent.ToString(CultureInfo.InvariantCulture));
-            // Empty where the period isn't split.
-            foreach (var part in new[] { entry.InternetBytesReceived, entry.InternetBytesSent, entry.LocalBytesReceived, entry.LocalBytesSent })
-                csv.Append(',').Append(part?.ToString(CultureInfo.InvariantCulture));
-            csv.Append("\r\n");
+            // Keep the original raw columns intact. Unknown splits and chart gaps are blank, not zero.
+            var internet = entry.Usage(external: true);
+            var shown = external ? internet : entry.Usage(external: false);
+            csv.Append(',').Append(entry.InternetBytesReceived?.ToString(CultureInfo.InvariantCulture))
+                .Append(',').Append(entry.InternetBytesSent?.ToString(CultureInfo.InvariantCulture))
+                .Append(',').Append(entry.LocalBytesReceived?.ToString(CultureInfo.InvariantCulture))
+                .Append(',').Append(entry.LocalBytesSent?.ToString(CultureInfo.InvariantCulture))
+                .Append(',').Append(CsvText(entry.ProcessPath ?? string.Empty))
+                .Append(',').Append(entry.ProxyBytesReceived.ToString(CultureInfo.InvariantCulture))
+                .Append(',').Append(entry.ProxyBytesSent.ToString(CultureInfo.InvariantCulture))
+                .Append(entry.IsProxy ? ",1," : ",0,")
+                .Append(internet.Down?.ToString(CultureInfo.InvariantCulture))
+                .Append(',').Append(internet.Up?.ToString(CultureInfo.InvariantCulture))
+                .Append(external ? ",external," : ",application,")
+                .Append(shown.Down?.ToString(CultureInfo.InvariantCulture))
+                .Append(',').Append(shown.Up?.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
         }
         return csv.ToString();
     }
@@ -795,6 +948,8 @@ public class HistoryViewModel : INotifyPropertyChanged, IDisposable
         if (!DateTime.TryParseExact(period, hourly ? "yyyy-MM-dd'T'HH" : monthly ? MonthFormat : "yyyy-MM-dd", CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var start))
             return null;
+        if (start.Date == DateTime.MaxValue.Date || monthly && start is { Year: 9999, Month: 12 })
+            return null;
         var end = hourly ? start.AddHours(1) : monthly ? start.AddMonths(1) : start.AddDays(1);
         return (TimeZoneInfo.ConvertTimeFromUtc(start, zone), TimeZoneInfo.ConvertTimeFromUtc(end, zone));
     }
@@ -807,7 +962,7 @@ public class HistoryViewModel : INotifyPropertyChanged, IDisposable
     /// </summary>
     private static string CsvText(string value)
     {
-        if (value.Length > 0 && value[0] is '=' or '+' or '-' or '@' or '\t' or '\r')
+        if (value.Length > 0 && value[0] is '=' or '+' or '-' or '@' or '\t' or '\r' or '\n')
             value = "'" + value;
         if (value.IndexOfAny([',', '"', '\r', '\n']) < 0)
             return value;
@@ -815,30 +970,28 @@ public class HistoryViewModel : INotifyPropertyChanged, IDisposable
     }
 
     /// <summary>
-    /// The chart's label for a period: the hour in <paramref name="zone"/>, the day or the month,
-    /// the way the language writes them ("9 AM", "Dec 18" and "Dec 2026", or "9:00" and "18 dic").
+    /// Local hour for the axis and tooltip. Keep minutes where UTC buckets start between local hours.
+    /// Day and month labels follow the display language.
     /// </summary>
     internal static string FormatLabel(string period, bool isHourly, TimeZoneInfo zone, CultureInfo? culture = null)
     {
+        if (isHourly)
+        {
+            if (LocalSpan(period, hourly: true, zone) is not { } hour)
+                return period;
+            return hour.Start.Minute == 0
+                ? hour.Start.ToString("HH", CultureInfo.InvariantCulture)
+                : ClockText.Minutes(hour.Start);
+        }
+
         culture ??= CultureInfo.CurrentCulture;
         var dates = culture.DateTimeFormat;
-        if (isHourly && LocalSpan(period, hourly: true, zone) is { } hour)
-            return hour.Start.ToString(dates.ShortTimePattern.Contains('h') && hour.Start.Minute == 0
-                ? HourPattern(dates.ShortTimePattern)
-                : dates.ShortTimePattern, culture);
-        if (!isHourly && DateTime.TryParseExact(period, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
+        if (DateTime.TryParseExact(period, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
             return day.ToString(dates.MonthDayPattern.Replace("MMMM", "MMM", StringComparison.Ordinal), culture);
-        if (!isHourly && DateTime.TryParseExact(period, MonthFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var month))
+        if (DateTime.TryParseExact(period, MonthFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var month))
             return month.ToString(dates.YearMonthPattern.Replace("MMMM", "MMM", StringComparison.Ordinal), culture);
         return period;
     }
-
-    /// <summary>
-    /// A 12-hour clock without its minutes: "h:mm tt" to "h tt". Windows puts a narrow space before
-    /// the AM, which the chart's font may not have.
-    /// </summary>
-    private static string HourPattern(string shortTime) =>
-        shortTime.Replace(":mm", string.Empty, StringComparison.Ordinal).Replace((char)0x202F, ' ');
 
     private void OnThemeChanged(AppTheme _)
     {
@@ -879,11 +1032,13 @@ public class HistoryViewModel : INotifyPropertyChanged, IDisposable
 
     public void Dispose()
     {
+        _refreshTimer.Stop();
         ThemeManager.ThemeChanged -= OnThemeChanged;
         TextScale.Changed -= ApplyChartTheme;
         _loadCts?.Cancel();
         _loadCts?.Dispose();
         _loadCts = null;
+        ++_chartRequest;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -896,24 +1051,53 @@ public class HistoryViewModel : INotifyPropertyChanged, IDisposable
         return true;
     }
 
-    internal sealed class HistoryEntry
+    internal readonly record struct Amounts(long? Down, long? Up)
     {
-        public string ProcessName { get; set; } = string.Empty;
-        public string Period { get; set; } = string.Empty;
-        public long BytesReceived { get; set; }
-        public long BytesSent { get; set; }
+        internal long? Total => Down is null && Up is null ? null : (Down ?? 0) + (Up ?? 0);
+    }
 
-        /// <summary>How much of the two above is split, all four null when none of it is.</summary>
+    internal abstract record TrafficEntry
+    {
+        public string? ProcessPath { get; set; }
+        public string ProcessName { get; set; } = string.Empty;
         public long? InternetBytesReceived { get; set; }
         public long? InternetBytesSent { get; set; }
         public long? LocalBytesReceived { get; set; }
         public long? LocalBytesSent { get; set; }
+        public long? ExternalBytesReceived { get; set; }
+        public long? ExternalBytesSent { get; set; }
+        public long ProxyBytesReceived { get; set; }
+        public long ProxyBytesSent { get; set; }
+        public bool IsProxy { get; set; }
+
+        internal abstract long NonProxyDown { get; }
+        internal abstract long NonProxyUp { get; }
+
+        // Older services only supplied the internet/local split. Never infer internet from unsplit bytes.
+        internal Amounts Usage(bool external) => external
+            ? new(ExternalBytesReceived ?? InternetBytesReceived, ExternalBytesSent ?? InternetBytesSent)
+            : new(Math.Max(0, NonProxyDown) + ProxyBytesReceived, Math.Max(0, NonProxyUp) + ProxyBytesSent);
     }
 
-    internal sealed class TopEntry
+    internal sealed record HistoryEntry : TrafficEntry
     {
-        public string ProcessName { get; set; } = string.Empty;
+        public string Period { get; set; } = string.Empty;
+        public long BytesReceived { get; set; }
+        public long BytesSent { get; set; }
+
+        // Only ALL reports these counters: its raw totals, unlike individual apps, already removed them.
+        public long RepeatedBytesReceived { get; set; }
+        public long RepeatedBytesSent { get; set; }
+        internal override long NonProxyDown => BytesReceived + RepeatedBytesReceived;
+        internal override long NonProxyUp => BytesSent + RepeatedBytesSent;
+    }
+
+    internal sealed record TopEntry : TrafficEntry
+    {
         public long TotalBytesReceived { get; set; }
         public long TotalBytesSent { get; set; }
+        internal override long NonProxyDown => TotalBytesReceived;
+        internal override long NonProxyUp => TotalBytesSent;
+        internal Amounts Ranked { get; set; }
     }
 }

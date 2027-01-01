@@ -28,6 +28,8 @@ public sealed class TrafficChartViewModel : INotifyPropertyChanged
 
     private readonly ObservableCollection<ObservableValue> _downloadPoints = [];
     private readonly ObservableCollection<ObservableValue> _uploadPoints = [];
+    // Other tabs still receive live rates. Keep one minute of plain values without notifying LiveCharts.
+    private readonly Queue<(long Down, long Up)> _deferred = new();
     private Paint? _tooltipBackgroundPaint;
     private Paint? _tooltipTextPaint;
 
@@ -101,27 +103,46 @@ public sealed class TrafficChartViewModel : INotifyPropertyChanged
         ApplyTheme();
     }
 
+    internal void Record(long down, long up, bool visible)
+    {
+        if (visible)
+            AddSample(down, up);
+        else
+        {
+            if (_deferred.Count == MaxPoints - 1) _deferred.Dequeue();
+            _deferred.Enqueue((down, up));
+        }
+    }
+
+    internal void Reset()
+    {
+        _deferred.Clear();
+        if (IsEmpty) return;
+        _downloadPoints.Clear();
+        _uploadPoints.Clear();
+        OnPropertyChanged(nameof(IsEmpty));
+    }
+
     public void AddSample(long downloadBytesPerSecond, long uploadBytesPerSecond)
     {
-        _downloadPoints.Add(new ObservableValue(downloadBytesPerSecond));
-        _uploadPoints.Add(new ObservableValue(uploadBytesPerSecond));
-        while (_downloadPoints.Count > MaxPoints) _downloadPoints.RemoveAt(0);
-        while (_uploadPoints.Count > MaxPoints) _uploadPoints.RemoveAt(0);
+        bool wasEmpty = IsEmpty;
+        while (_deferred.TryDequeue(out var sample))
+            Append(sample.Down, sample.Up);
+        Append(downloadBytesPerSecond, uploadBytesPerSecond);
         FitAxes();
-        if (_downloadPoints.Count == 1)
+        if (wasEmpty)
             OnPropertyChanged(nameof(IsEmpty));
     }
 
-    public void LoadSamples(IEnumerable<double> downloadBytesPerSecond, IEnumerable<double> uploadBytesPerSecond)
+    private void Append(long down, long up)
     {
-        _downloadPoints.Clear();
-        _uploadPoints.Clear();
-        foreach (var value in downloadBytesPerSecond)
-            _downloadPoints.Add(new ObservableValue(value));
-        foreach (var value in uploadBytesPerSecond)
-            _uploadPoints.Add(new ObservableValue(value));
-        FitAxes();
-        OnPropertyChanged(nameof(IsEmpty));
+        if (_downloadPoints.Count == MaxPoints)
+        {
+            _downloadPoints.RemoveAt(0);
+            _uploadPoints.RemoveAt(0);
+        }
+        _downloadPoints.Add(new ObservableValue(down));
+        _uploadPoints.Add(new ObservableValue(up));
     }
 
     /// <summary>

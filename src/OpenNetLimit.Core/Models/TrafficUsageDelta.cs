@@ -29,6 +29,10 @@ public sealed class TrafficUsageDelta
 /// (<see cref="ProcessTrafficInfo.RepeatedBytesReceived"/>). None of it is in the local part.
 /// </param>
 /// <param name="RepeatedBytesSent"><paramref name="RepeatedBytesReceived"/> for uploads.</param>
+/// <param name="ProcessPath">The executable's full path, or null when Windows didn't provide it.</param>
+/// <param name="ProxyBytesReceived">Client-side bytes from a local proxy, outside BytesReceived and all line totals.</param>
+/// <param name="ProxyBytesSent">Client-side bytes to a local proxy, outside BytesSent and all line totals.</param>
+/// <param name="IsProxy">The process owns a recognized proxy listener.</param>
 public sealed record ProcessUsageDelta(
     uint ProcessId,
     string ProcessName,
@@ -37,4 +41,8 @@ public sealed record ProcessUsageDelta(
     long LocalBytesReceived = 0,
     long LocalBytesSent = 0,
     long RepeatedBytesReceived = 0,
-    long RepeatedBytesSent = 0);
+    long RepeatedBytesSent = 0,
+    string? ProcessPath = null,
+    long ProxyBytesReceived = 0,
+    long ProxyBytesSent = 0,
+    bool IsProxy = false);

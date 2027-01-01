@@ -21,9 +21,10 @@ public interface ITrafficMonitor
     /// The same bytes cross the network a second time, inside a VPN's tunnel or as its encrypted
     /// side, and count for the PC there. Here they count for the process alone.
     /// </param>
+    /// <param name="viaProxy">Client payload on a recognized local proxy connection. Not another trip over the line.</param>
     void RecordBytes(uint processId, string processName, int byteCount, bool isUpload, string? processPath = null,
         DateTime? namedAt = null, long? namedAtTickMs = null, TrafficScope scope = TrafficScope.Internet,
-        bool repeated = false);
+        bool repeated = false, bool viaProxy = false);
 
     /// <summary>
     /// Counts bytes that crossed the internet line, headers and all, whichever program they belong
@@ -47,7 +48,8 @@ public interface ITrafficMonitor
     /// </summary>
     IReadOnlyList<ProcessTrafficInfo> GetUsageTotals() => GetAllProcesses();
 
-    TrafficSnapshot TakeSnapshot();
+    /// <summary>Read rates without copying every process when only the totals are displayed.</summary>
+    TrafficSnapshot TakeSnapshot(bool includeProcesses = true);
 
     /// <summary>The raw byte deltas each process moved since the previous call, for the usage history.</summary>
     TrafficUsageDelta TakeUsage();

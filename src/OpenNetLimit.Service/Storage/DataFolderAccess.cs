@@ -19,8 +19,7 @@ internal sealed record DataFolderState(IReadOnlyList<string> Warnings, Func<stri
 /// Locks the data folder so that only SYSTEM and administrators can add or change files in it.
 /// A folder made under ProgramData otherwise inherits the right for every user to create files,
 /// and the service trusts what it finds there: rules, profiles, the stay-paused marker, a saved
-/// API key. Everyone can still read it, apart from the plugin folder: a webhook's address works like
-/// a password, so only SYSTEM and administrators can read the manifests.
+/// API key. Legacy private files must not become readable by other accounts on upgrade.
 /// </summary>
 internal sealed class DataFolderAccess
 {
@@ -104,18 +103,6 @@ internal sealed class DataFolderAccess
         return identity.User is { } account && new DataFolderAccess(path, account, account).IsTrustedPath(path) && !OthersCanChange(path, account);
     }
 
-    /// <summary>
-    /// Whether an account besides the service's own, SYSTEM and administrators can read
-    /// <paramref name="folder"/> or a plugin manifest in it.
-    /// </summary>
-    public static bool OthersCanReadIn(string folder)
-    {
-        using var identity = WindowsIdentity.GetCurrent();
-        var account = identity.User;
-        return OthersCanRead(new DirectoryInfo(folder).GetAccessControl(AccessControlSections.Access), account)
-            || Directory.EnumerateFiles(folder, "*.json").Any(file => OthersCanRead(file, account));
-    }
-
     internal DataFolderState Run()
     {
         // More than one try, because someone can put the folder back between two steps until it's locked.
@@ -134,14 +121,14 @@ internal sealed class DataFolderAccess
                 continue;
             if (IsLocked(_folder))
             {
-                LockPlugins();
+                ProtectLegacySecrets();
                 return new DataFolderState(_warnings, _ => true);
             }
             if (LockTree(_folder, isTop: true))
             {
                 if (_unfinished || !IsTrustedPath(_folder))
                     return new DataFolderState(_warnings, MayLoadNow);
-                LockPlugins();
+                ProtectLegacySecrets();
                 return new DataFolderState(_warnings, _ => true);
             }
             TrySetAside(_folder);
@@ -151,24 +138,20 @@ internal sealed class DataFolderAccess
     }
 
     /// <summary>
-    /// Makes the plugin folder, or takes reading it away from other accounts. That's at every start,
-    /// since the data folder may have been locked before this was done, and a manifest that's moved
-    /// in keeps the rights it had. It's made up front so a manifest is never put in a readable one.
+    /// Protect credentials left by older installations. Never create this directory on new installs.
     /// </summary>
-    private void LockPlugins()
+    private void ProtectLegacySecrets()
     {
         var plugins = Path.Combine(_folder, PluginsName);
         try
         {
-            if (!Exists(plugins))
-                new DirectoryInfo(plugins).Create(LockedSecurity(plugins));
             // What a link points at keeps its rights. Only an administrator can have made one here.
-            else if (IsPlainFolder(plugins) && !LockTree(plugins, isTop: false))
-                _warnings.Add($"Couldn't lock {plugins}, so other accounts on this PC may be able to read the webhook addresses in it.");
+            if (Exists(plugins) && IsPlainFolder(plugins) && !LockTree(plugins, isTop: false))
+                _warnings.Add($"Couldn't lock {plugins}, so other accounts on this PC may be able to read legacy credentials.");
         }
         catch (Exception ex) when (ex is Win32Exception or UnauthorizedAccessException or IOException)
         {
-            _warnings.Add($"Couldn't lock {plugins}, so other accounts on this PC may be able to read the webhook addresses in it: {ex.Message}");
+            _warnings.Add($"Couldn't lock {plugins}, so other accounts on this PC may be able to read legacy credentials: {ex.Message}");
         }
     }
 
@@ -290,8 +273,8 @@ internal sealed class DataFolderAccess
     }
 
     /// <summary>
-    /// The files people are told to put in the folder themselves: the country database and the
-    /// webhook manifests. The rest is only ever written by the service.
+    /// Country databases and legacy private folders were placed by hand. Keep the latter under
+    /// their original name so they retain their more restrictive ACL.
     /// </summary>
     private static bool IsPlacedByHand(string entry, bool isFolder) => isFolder
         ? Path.GetFileName(entry).Equals(PluginsName, StringComparison.OrdinalIgnoreCase)

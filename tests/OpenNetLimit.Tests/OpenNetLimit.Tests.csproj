@@ -30,6 +30,8 @@
   <ItemGroup>
     <!-- Read off a real PC. RecordedCodeIntegrity says which and how. -->
     <EmbeddedResource Include="Recorded\*.xml" />
+    <!-- Exercise the same installation choices as the ZIP, without running elevated commands. -->
+    <None Include="..\..\scripts\*-Service.ps1" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

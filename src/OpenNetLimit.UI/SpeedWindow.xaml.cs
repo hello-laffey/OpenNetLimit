@@ -1,6 +1,10 @@
+using System.ComponentModel;
 using System.Windows;
+using System.Windows.Documents;
+using System.Windows.Media;
 using OpenNetLimit.UI.Services;
 using OpenNetLimit.UI.ViewModels;
+using Point = System.Windows.Point;
 
 namespace OpenNetLimit.UI;
 
@@ -14,14 +18,110 @@ public partial class SpeedWindow : Window
     /// <summary>How far it keeps from the screen's edges before it's been moved.</summary>
     internal const double EdgeGap = 16;
 
+    private readonly MainViewModel _viewModel;
+    private readonly Trend _download = new();
+    private readonly Trend _upload = new();
+
     public SpeedWindow(MainViewModel viewModel)
     {
         InitializeComponent();
-        DataContext = viewModel;
+        DataContext = _viewModel = viewModel;
+        viewModel.PropertyChanged += OnReadingChanged;
+        viewModel.SpeedsSampled += OnSample;
+        UpdateReadings();
         var preferences = UiPreferences.Load();
         var place = Place(preferences.SpeedWindowLeft, preferences.SpeedWindowTop, MeasuredSize(), WindowFit.WorkAreas(this));
         Left = place.X;
         Top = place.Y;
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _viewModel.PropertyChanged -= OnReadingChanged;
+        _viewModel.SpeedsSampled -= OnSample;
+        base.OnClosed(e);
+    }
+
+    private void OnReadingChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        switch (e.PropertyName)
+        {
+            case nameof(MainViewModel.TotalDownload):
+                SetReading(DownloadNumber, DownloadUnit, _viewModel.TotalDownload);
+                break;
+            case nameof(MainViewModel.TotalUpload):
+                SetReading(UploadNumber, UploadUnit, _viewModel.TotalUpload);
+                break;
+            case nameof(MainViewModel.IsServiceConnected):
+                UpdateReadings();
+                break;
+        }
+    }
+
+    private void UpdateReadings()
+    {
+        SetReading(DownloadNumber, DownloadUnit, _viewModel.TotalDownload);
+        SetReading(UploadNumber, UploadUnit, _viewModel.TotalUpload);
+        if (!_viewModel.IsServiceConnected)
+        {
+            _download.Clear();
+            _upload.Clear();
+            DownloadLine.Data = UploadLine.Data = null;
+        }
+    }
+
+    private void SetReading(Run number, Run unit, string rate)
+    {
+        // Keep the localized decimal separator and the exact units used on the main window.
+        int split = _viewModel.IsServiceConnected ? rate.IndexOf(' ') : -1;
+        number.Text = split < 0 ? "—" : rate[..split];
+        var suffix = split < 0 ? ReadOnlySpan<char>.Empty : rate.AsSpan(split);
+        if (!suffix.SequenceEqual(unit.Text))
+            unit.Text = suffix.ToString();
+    }
+
+    private void OnSample(long down, long up)
+    {
+        if (!_viewModel.IsServiceConnected) return;
+        _download.Add(down, DownloadLine);
+        _upload.Add(up, UploadLine);
+    }
+
+    /// <summary>One moving scale per direction. Only samples seen by this window enter the trace.</summary>
+    private sealed class Trend
+    {
+        private readonly long[] _values = new long[24];
+        private int _next, _count, _idle;
+
+        internal void Clear() => _next = _count = _idle = 0;
+
+        internal void Add(long value, System.Windows.Shapes.Path line)
+        {
+            if (value == 0 && _idle == _values.Length) return;
+            _idle = value == 0 ? _idle + 1 : 0;
+            _values[_next] = value;
+            _next = (_next + 1) % _values.Length;
+            _count = Math.Min(_count + 1, _values.Length);
+            // A few keepalive bytes shouldn't fill the graph like an active transfer.
+            long peak = DisplayUnits.BytesPerKilobyte;
+            for (int i = 0; i < _count; i++)
+                peak = Math.Max(peak, _values[i]);
+
+            // The two unstroked sides close the translucent fill without drawing a box.
+            var trace = line.Data as StreamGeometry ?? new StreamGeometry();
+            using (var pen = trace.Open())
+            {
+                double scale = 14.0 / peak;
+                pen.BeginFigure(new Point(47, 17), isFilled: true, isClosed: false);
+                for (int age = 0; age < _count; age++)
+                {
+                    long rate = _values[(_next + _values.Length - 1 - age) % _values.Length];
+                    pen.LineTo(new Point(47 - age * 2, 16 - rate * scale), age != 0, false);
+                }
+                pen.LineTo(new Point(49 - _count * 2, 17), false, false);
+            }
+            if (line.Data is null) line.Data = trace;
+        }
     }
 
     /// <summary>

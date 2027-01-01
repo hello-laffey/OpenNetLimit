@@ -7,7 +7,6 @@ using OpenNetLimit.Engine.Rules;
 using OpenNetLimit.Service.API;
 using OpenNetLimit.Service.Control;
 using OpenNetLimit.Service.IPC;
-using OpenNetLimit.Service.Plugins;
 using Xunit;
 
 namespace OpenNetLimit.Tests;
@@ -42,8 +41,7 @@ public sealed class RuleExplainCostTests : IDisposable
         };
         _rules.PublisherUnchecked = _signers.IsUnchecked;
         _pipe = new PipeServer(_monitor, _rules, new BandwidthAlertTracker(_monitor), new ControlPlaneState(),
-            new RestApiRouterTests.StubVerifier(), new RestApiRouterTests.StubGeoIpResolver(),
-            new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance), NullLogger<PipeServer>.Instance);
+            LocalMmdbGeoIpResolverTests.Disabled, NullLogger<PipeServer>.Instance);
     }
 
     public void Dispose() => Directory.Delete(_folder, recursive: true);

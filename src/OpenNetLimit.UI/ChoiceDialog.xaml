@@ -16,13 +16,17 @@
                            TextTrimming="None" TextWrapping="Wrap"/>
                 <TextBlock x:Name="MessageText" TextWrapping="Wrap" LineHeight="20" Margin="0,6,0,0"
                            Foreground="{DynamicResource MutedTextBrush}"/>
+                <CheckBox x:Name="MonitorOnlyOption" Visibility="Collapsed" Margin="0,14,0,0"
+                          AutomationProperties.Name="{loc:Loc Setup_MonitorOnly}">
+                    <TextBlock Text="{loc:Loc Setup_MonitorOnly}" TextWrapping="Wrap"/>
+                </CheckBox>
             </StackPanel>
         </DockPanel>
 
         <Border Style="{StaticResource DialogFooter}">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button x:Name="CancelButton" Content="{loc:Loc Action_Cancel}" MinWidth="90" IsCancel="True"/>
-                <Button x:Name="ExitButton" Content="{loc:Loc Choice_ExitAnyway}" MinWidth="96" Margin="8,0,0,0" Click="OnExit"/>
+                <Button x:Name="ConfirmButton" MinWidth="96" Margin="8,0,0,0" Click="OnConfirm"/>
                 <Button x:Name="TrayButton" Content="{loc:Loc Choice_HideToTray}" Style="{StaticResource PrimaryButton}"
                         MinWidth="96" Margin="8,0,0,0" Click="OnHideToTray"/>
             </StackPanel>

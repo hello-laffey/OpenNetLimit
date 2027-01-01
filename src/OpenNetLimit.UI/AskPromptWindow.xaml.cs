@@ -151,8 +151,7 @@ public partial class AskPromptWindow : Window
         if (prompt.Id != _shownId)
         {
             DownloadBox.Text = UploadBox.Text = string.Empty;
-            EditorChoices.Select(DurationCombo,
-                MarketingCapture.IsEnabled ? RuleDurationPreset.Forever : UiPreferences.Load().AskDuration);
+            EditorChoices.Select(DurationCombo, UiPreferences.Load().AskDuration);
             _wildcardCheckboxTouched = false;
             WildcardPathCheck.IsChecked = !tempFolder && !string.IsNullOrWhiteSpace(prompt.SuggestedWildcardPath)
                 && !string.IsNullOrWhiteSpace(prompt.VerifiedPublisher);

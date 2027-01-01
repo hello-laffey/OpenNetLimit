@@ -40,6 +40,7 @@ public sealed class AppIconsTests
             try
             {
                 var viewModel = Assert.IsType<MainViewModel>(window.DataContext);
+                window.RealtimeTab.IsSelected = true;
                 var cmd = new ProcessViewModel { ProcessId = 7, ProcessName = "cmd", ProcessPath = Cmd };
                 // Pinned, so the pin on its icon is drawn and a screen reader still skips it.
                 var gone = new ProcessViewModel { ProcessId = 8, ProcessName = "gone", ProcessPath = Missing, IsPinned = true };

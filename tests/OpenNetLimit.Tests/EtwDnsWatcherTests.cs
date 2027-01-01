@@ -312,6 +312,7 @@ public sealed class EtwDnsWatcherTests
     {
         private EtwRawEventHandler? _handler;
         public bool Stopped { get; private set; }
+        public bool IsRunning => _handler is not null && startResult.Started && !Stopped;
 
         public EtwSessionStartResult Start(EtwRawEventHandler onEvent)
         {
@@ -328,12 +329,14 @@ public sealed class EtwDnsWatcherTests
 
     private sealed class ThrowingEtwSession(bool throwOnStart, bool throwOnStop) : IEtwSession
     {
+        public bool IsRunning { get; private set; }
         public bool Disposed { get; private set; }
 
         public EtwSessionStartResult Start(EtwRawEventHandler onEvent)
         {
             if (throwOnStart)
                 throw new InvalidOperationException("start boom");
+            IsRunning = true;
             return EtwSessionStartResult.Ok();
         }
 
@@ -341,8 +344,9 @@ public sealed class EtwDnsWatcherTests
         {
             if (throwOnStop)
                 throw new InvalidOperationException("stop boom");
+            IsRunning = false;
         }
 
-        public void Dispose() => Disposed = true;
+        public void Dispose() => (Disposed, IsRunning) = (true, false);
     }
 }

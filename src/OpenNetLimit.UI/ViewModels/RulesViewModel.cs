@@ -273,11 +273,33 @@ public sealed class RulesViewModel : INotifyPropertyChanged
     }
 
     public bool CanChangeSelectedRule => CanEdit && SelectedRule is not null;
-    public bool CanChangeSelectedAlert => CanEdit && SelectedAlert is not null;
+    private bool _canEditAlerts;
+    public bool CanEditAlerts
+    {
+        get => _canEditAlerts;
+        set
+        {
+            if (SetField(ref _canEditAlerts, value))
+                OnPropertyChanged(nameof(CanChangeSelectedAlert));
+        }
+    }
+
+    private string? _alertEditHint;
+    public string? AlertEditHint
+    {
+        get => _alertEditHint;
+        set
+        {
+            if (SetField(ref _alertEditHint, value))
+                OnPropertyChanged(nameof(AlertActionHint));
+        }
+    }
+
+    public bool CanChangeSelectedAlert => CanEditAlerts && SelectedAlert is not null;
     public bool CanUndo => CanEdit && _undo is not null;
     public bool CanExport => Rules.Count > 0;
     public string? RuleActionHint => EditHint ?? (SelectedRule is null ? LocalizationManager.Text("Rules_SelectRowHint") : null);
-    public string? AlertActionHint => EditHint ?? (SelectedAlert is null ? LocalizationManager.Text("Alerts_SelectRowHint") : null);
+    public string? AlertActionHint => AlertEditHint ?? (SelectedAlert is null ? LocalizationManager.Text("Alerts_SelectRowHint") : null);
 
     public string ToggleLabel => LocalizationManager.Text(SelectedRule is { IsOff: true } ? "Rules_TurnOn" : "Rules_TurnOff");
 
@@ -385,42 +407,6 @@ public sealed class RulesViewModel : INotifyPropertyChanged
             ShowError(outcome.Text, offerUndo, notSaved: true);
         else
             ShowInfo(done, offerUndo);
-    }
-
-    /// <summary>Sample rules and alerts for README screenshots.</summary>
-    internal void ApplyMarketingFixture()
-    {
-        var weekdays = new[] { DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday };
-        var onedrive = new BandwidthRule
-        {
-            Name = "Backups", ProcessName = "OneDrive", UploadBytesPerSecond = 512 * RuleDraft.BytesPerKilobyte,
-            Quota = new QuotaConfig { LimitBytes = 2L * 1024 * RuleDraft.BytesPerMegabyte, Period = QuotaPeriod.Daily }
-        };
-        _rules =
-        [
-            new BandwidthRule
-            {
-                ProcessName = "chrome", GroupName = "Browsers",
-                DownloadBytesPerSecond = 8 * RuleDraft.BytesPerMegabyte, UploadBytesPerSecond = RuleDraft.BytesPerMegabyte
-            },
-            new BandwidthRule
-            {
-                Name = "Work hours", ProcessName = "steam", GroupName = "Games", DownloadBytesPerSecond = 2 * RuleDraft.BytesPerMegabyte,
-                Schedule = new RuleSchedule { StartTime = new TimeOnly(9, 0), EndTime = new TimeOnly(17, 0), ActiveDays = weekdays }
-            },
-            onedrive,
-            new BandwidthRule { ProcessPath = @"C:\Program Files\Spotify\Spotify.exe", Action = RuleAction.Block, Enabled = false }
-        ];
-        _quotas = new() { [onedrive.Id] = new QuotaUsage(onedrive.Id, 1503L * RuleDraft.BytesPerMegabyte, false) };
-        _alerts =
-        [
-            new BandwidthAlertRule { Name = "Big download", Direction = RuleDirection.Download, ThresholdBytesPerSecond = 50 * RuleDraft.BytesPerMegabyte },
-            new BandwidthAlertRule { Name = "Stream upload", ProcessName = "obs64", Direction = RuleDirection.Upload, ThresholdBytesPerSecond = 4 * RuleDraft.BytesPerMegabyte, CooldownSeconds = 600 }
-        ];
-        _loaded = _alertsLoaded = true;
-        CanEdit = true;
-        Rebuild();
-        SelectedRule = Rules.FirstOrDefault(r => r.Rule == onedrive);
     }
 
     /// <summary>Adds or replaces a rule. Returns what went wrong, or null when the service took it.</summary>
@@ -1248,7 +1234,7 @@ public sealed class RuleRow
             foreach (var hours in (schedule.MoreHours ?? []).Prepend(new ScheduleHours(start, end)))
             {
                 if (hours is { StartTime: { } from, EndTime: { } to })
-                    parts.Add(LocalizationManager.Format("Rules_TimeRange", from.ToString("t", culture), to.ToString("t", culture)));
+                    parts.Add(LocalizationManager.Format("Rules_TimeRange", RuleDraft.FormatTime(from), RuleDraft.FormatTime(to)));
             }
         }
         if (schedule.ActiveDays is { Length: > 0 } days)
@@ -1340,7 +1326,7 @@ public sealed class RuleRow
 
     /// <summary>The time when it's today, or else the day.</summary>
     private static string TimeOrDay(DateTime at, CultureInfo culture) =>
-        at.Date == DateTime.Today ? at.ToString("t", culture) : ShortDate(DateOnly.FromDateTime(at), culture);
+        at.Date == DateTime.Today ? ClockText.Minutes(at) : ShortDate(DateOnly.FromDateTime(at), culture);
 }
 
 /// <summary>One line of the alerts list.</summary>
@@ -1358,7 +1344,9 @@ public sealed class AlertRow
             RuleDirection.Upload => "Alerts_Upload",
             _ => "Alerts_Both"
         });
-        ThresholdDisplay = ProcessViewModel.FormatBytes(alert.ThresholdBytesPerSecond);
+        var threshold = ProcessViewModel.FormatBytes(alert.ThresholdBytesPerSecond);
+        ThresholdDisplay = alert.SustainedSeconds > 0
+            ? LocalizationManager.Format("Alerts_Sustained", threshold, alert.SustainedSeconds) : threshold;
         CooldownDisplay = LocalizationManager.Format("Alerts_CooldownMinutes",
             RuleDraft.Units(alert.CooldownSeconds, 60));
         StateDisplay = LocalizationManager.Text(alert.Enabled ? "Rules_On" : "Rules_Off");

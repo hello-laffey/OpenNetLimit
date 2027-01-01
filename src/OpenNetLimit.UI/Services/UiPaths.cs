@@ -17,8 +17,22 @@ public static class UiPaths
         {
             var overridden = Environment.GetEnvironmentVariable(SettingsDirectoryVariable);
             return string.IsNullOrWhiteSpace(overridden)
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenNetLimit")
+                ? Core.DataLocation.UserDirectory
                 : overridden;
+        }
+    }
+
+    // Separate settings profiles must not activate or close an unrelated user's window.
+    // Keep the original names for the normal and elevated copies, even across user accounts.
+    internal static string InstancePrefix
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(SettingsDirectoryVariable)))
+                return SingleInstance.DefaultPrefix;
+            var profile = Path.TrimEndingDirectorySeparator(Path.GetFullPath(SettingsDirectory)).ToUpperInvariant();
+            var id = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(profile));
+            return SingleInstance.DefaultPrefix + Convert.ToHexString(id) + ".";
         }
     }
 

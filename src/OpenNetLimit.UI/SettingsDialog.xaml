@@ -77,7 +77,7 @@
                          AutomationProperties.Name="{loc:Loc Settings_SectionsAutomation}">
                     <ListBoxItem Content="{loc:Loc Settings_SectionDisplay}"/>
                     <ListBoxItem Content="{loc:Loc Settings_SectionBehavior}"/>
-                    <ListBoxItem Content="{loc:Loc Settings_SectionUpdates}"/>
+                    <ListBoxItem x:Name="StorageItem" Content="{loc:Loc Storage_Title}"/>
                     <ListBoxItem Content="{loc:Loc Settings_SectionAutoPause}"/>
                     <ListBoxItem Content="{loc:Loc Settings_SectionMetered}"/>
                     <ListBoxItem Content="{loc:Loc Settings_RetentionLabel}"/>
@@ -118,6 +118,10 @@
                             <TextBlock Text="{loc:Loc Settings_TextSizeHint}" Style="{StaticResource FieldHint}"/>
                             <CheckBox x:Name="SpeedWindowCheck" Margin="0,12,0,0" Content="{loc:Loc Settings_SpeedWindow}"
                                       AutomationProperties.Name="{loc:Loc Settings_SpeedWindow}"/>
+                            <CheckBox x:Name="TaskbarSpeedCheck" Margin="0,8,0,0" Content="{loc:Loc Tray_TaskbarSpeed}"
+                                      AutomationProperties.Name="{loc:Loc Tray_TaskbarSpeed}"
+                                      AutomationProperties.HelpText="{loc:Loc Settings_TaskbarSpeedHint}"/>
+                            <TextBlock Text="{loc:Loc Settings_TaskbarSpeedHint}" Style="{StaticResource FieldHint}"/>
                         </StackPanel>
                     </Border>
 
@@ -128,16 +132,29 @@
                                       AutomationProperties.Name="{loc:Loc Tray_CloseToTray}"/>
                             <CheckBox x:Name="StartMinimizedCheck" Content="{loc:Loc Tray_StartMinimized}"
                                       AutomationProperties.Name="{loc:Loc Tray_StartMinimized}"/>
+                            <StackPanel x:Name="PortableSection" Margin="0,12,0,0">
+                                <CheckBox x:Name="PortableMonitorCheck" AutomationProperties.Name="{loc:Loc Setup_MonitorOnly}">
+                                    <TextBlock Text="{loc:Loc Setup_MonitorOnly}" TextWrapping="Wrap"/>
+                                </CheckBox>
+                                <TextBlock Text="{loc:Loc Portable_SettingsHint}" Style="{StaticResource FieldHint}"/>
+                            </StackPanel>
                         </StackPanel>
                     </Border>
 
-                    <Border x:Name="UpdatesSection" Style="{StaticResource CardBorder}" Margin="0,0,0,12">
+                    <Border x:Name="StorageSection" Style="{StaticResource CardBorder}" Margin="0,0,0,12">
                         <StackPanel>
-                            <TextBlock Text="{loc:Loc Settings_SectionUpdates}" Style="{StaticResource SectionTitle}" Margin="0,0,0,8"/>
-                            <CheckBox x:Name="UpdatesCheck" Content="{loc:Loc Settings_UpdatesCheck}"
-                                      ToolTipService.ShowOnDisabled="True"
-                                      AutomationProperties.Name="{loc:Loc Settings_UpdatesCheck}"/>
-                            <TextBlock x:Name="UpdatesHintText" Text="{loc:Loc Updates_Tooltip}" Style="{StaticResource FieldHint}"/>
+                            <DockPanel Margin="0,0,0,8">
+                                <Button x:Name="ChooseStorageButton" DockPanel.Dock="Right" Content="{loc:Loc Storage_Choose}"
+                                        Click="OnChooseStorage" Margin="8,0,0,0" ToolTipService.ShowOnDisabled="True"/>
+                                <TextBlock Text="{loc:Loc Storage_Title}" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <TextBlock Text="{loc:Loc Storage_Engine}" Style="{StaticResource FieldLabel}"/>
+                            <TextBox x:Name="StorageEnginePath" IsReadOnly="True" AutomationProperties.Name="{loc:Loc Storage_Engine}"
+                                     HorizontalScrollBarVisibility="Auto" Margin="0,0,0,8"/>
+                            <TextBlock Text="{loc:Loc Storage_Profile}" Style="{StaticResource FieldLabel}"/>
+                            <TextBox x:Name="StorageProfilePath" IsReadOnly="True" AutomationProperties.Name="{loc:Loc Storage_Profile}"
+                                     HorizontalScrollBarVisibility="Auto"/>
+                            <TextBlock x:Name="StorageHint" Style="{StaticResource FieldHint}" Text="{loc:Loc Storage_Hint}"/>
                         </StackPanel>
                     </Border>
 
@@ -204,14 +221,10 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- What the service is set up with. Nothing here can be changed, and no key is shown. -->
+                    <!-- The service reports offline database and API key status, never the key itself. -->
                     <Border x:Name="IntegrationsSection" Style="{StaticResource CardBorder}">
                         <StackPanel>
                             <TextBlock Text="{loc:Loc Settings_SectionIntegrations}" Style="{StaticResource SectionTitle}" Margin="0,0,0,8"/>
-                            <DockPanel Margin="0,0,0,6">
-                                <TextBlock Text="{loc:Loc Settings_VirusTotalLabel}" Style="{StaticResource RowLabel}" Width="160" VerticalAlignment="Top"/>
-                                <TextBlock x:Name="VirusTotalStatusText" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                            </DockPanel>
                             <DockPanel Margin="0,0,0,6">
                                 <TextBlock Text="{loc:Loc Settings_GeoIpLabel}" Style="{StaticResource RowLabel}" Width="160" VerticalAlignment="Top"/>
                                 <TextBlock x:Name="GeoIpStatusText" FontWeight="SemiBold" TextWrapping="Wrap"/>

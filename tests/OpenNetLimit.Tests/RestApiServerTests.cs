@@ -10,7 +10,9 @@ public class RestApiServerTests
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
     private long _nowMs;
 
-    private RestClientLimits ManualLimits() => new(() => _nowMs);
+    private readonly RestApiSwitch _switch = new(
+        Path.Combine(Path.GetTempPath(), $"onl-api-{Guid.NewGuid():N}", "api-on"), false, _ => true);
+    private RestClientLimits _limits = null!;
 
     private static (OpenNetLimit.Engine.Rules.RuleEngine Rules, RestApiRouter Router, RestApiOptions Options) CreateRouter()
     {
@@ -18,17 +20,16 @@ public class RestApiServerTests
         return (rules, router, new RestApiOptions { ApiKey = "secret" });
     }
 
-    /// <summary>A server on the test's clock, refilled only by <see cref="RestApiServer.RefillAll"/>.</summary>
-    private (OpenNetLimit.Engine.Rules.RuleEngine Rules, RestApiServer Server) CreateServer(Func<RestClientLimits>? newLimits = null)
+    private (OpenNetLimit.Engine.Rules.RuleEngine Rules, RestApiServer Server) CreateServer()
     {
         var (rules, router, options) = CreateRouter();
-        return (rules, new RestApiServer(router, options, NullLogger<RestApiServer>.Instance,
-            newLimits ?? ManualLimits, () => _nowMs, refillEvery: null));
+        _limits = new RestClientLimits(() => _nowMs, autoReplenishment: false);
+        return (rules, new RestApiServer(router, options, NullLogger<RestApiServer>.Instance, _switch, _limits));
     }
 
     private static Task<RestApiResponse> Send(RestApiServer server, string method, string path,
         string body = "", string? key = "secret", string client = "127.0.0.1", Func<Task<string>>? readBody = null) =>
-        server.HandleAsync(client,
+        server.HandleAsync(
             new RestApiRequest(method, path, string.Empty, string.Empty, IPAddress.IsLoopback(IPAddress.Parse(client)), key),
             readBody ?? (() => Task.FromResult(body)), CancellationToken.None);
 
@@ -45,7 +46,7 @@ public class RestApiServerTests
     public async Task FiftyRuleAddsInARow_AreAllTaken()
     {
         var (rules, router, options) = CreateRouter();
-        using var server = new RestApiServer(router, options, NullLogger<RestApiServer>.Instance);
+        using var server = new RestApiServer(router, options, NullLogger<RestApiServer>.Instance, _switch);
 
         for (int i = 0; i < 50; i++)
             Assert.Equal(201, (await AddRule(server, i)).StatusCode);
@@ -57,7 +58,7 @@ public class RestApiServerTests
     public async Task TheServiceRefillsOnItsOwn_SoRequestsPastTheBurstAllGetThrough()
     {
         var (_, router, options) = CreateRouter();
-        using var server = new RestApiServer(router, options, NullLogger<RestApiServer>.Instance);
+        using var server = new RestApiServer(router, options, NullLogger<RestApiServer>.Instance, _switch);
 
         // At 50 a second, the 20 past the burst take about 0.4 seconds.
         var reads = Enumerable.Range(0, RestClientLimits.RequestBurst + 20).Select(_ => ReadStatus(server)).ToList();
@@ -77,7 +78,7 @@ public class RestApiServerTests
         Assert.False(waiting.IsCompleted);
         // A refill adds only what the time since the last one is worth.
         await Task.Delay(250);
-        server.RefillAll();
+        _limits.RefillRequests();
 
         Assert.Equal(200, (await waiting.WaitAsync(Timeout)).StatusCode);
     }
@@ -123,14 +124,17 @@ public class RestApiServerTests
     }
 
     [Fact]
-    public async Task OneCallersSlowBodies_DontHoldUpAnotherCaller()
+    public async Task NonLoopbackRequestsAreRejectedBeforeReadingBodiesOrUsingLocalCapacity()
     {
-        var (_, server) = CreateServer();
-        var neverSent = new TaskCompletionSource<string>();
-        for (int i = 0; i < RestClientLimits.HandlersAtOnce; i++)
-            _ = AddRule(server, i, client: "192.168.1.20", readBody: () => neverSent.Task);
-
-        Assert.Equal(201, (await AddRule(server, 0, client: "192.168.1.30").WaitAsync(Timeout)).StatusCode);
+        var (rules, server) = CreateServer();
+        for (int i = 0; i < RestClientLimits.RequestBurst; i++)
+        {
+            var refused = await AddRule(server, i, client: AnotherPC, readBody: () => throw new InvalidOperationException());
+            Assert.Equal(403, refused.StatusCode);
+        }
+        Assert.Equal(403, (await ReadStatus(server, key: "secret", client: AnotherPC)).StatusCode);
+        Assert.Equal(201, (await AddRule(server, 0).WaitAsync(Timeout)).StatusCode);
+        Assert.Equal("app0", Assert.Single(rules.GetAllRules()).ProcessName);
     }
 
     [Fact]
@@ -147,7 +151,7 @@ public class RestApiServerTests
             if (i == RestClientLimits.RequestBurst - RestClientLimits.HandlersAtOnce)
             {
                 await Task.Delay(600);
-                server.RefillAll();
+                _limits.RefillRequests();
             }
             waiting.Add(ReadStatus(server));
         }
@@ -175,7 +179,7 @@ public class RestApiServerTests
         });
         bool readBeforeItsTurn = read;
         await Task.Delay(250);
-        server.RefillAll();
+        _limits.RefillRequests();
 
         Assert.Equal(201, (await add.WaitAsync(Timeout)).StatusCode);
         Assert.False(readBeforeItsTurn);
@@ -194,21 +198,18 @@ public class RestApiServerTests
     }
 
     [Fact]
-    public async Task TenWrongKeysFromAnotherPC_ShutOutEvenTheRightOne_UntilATryComesBack()
+    public async Task LoopbackAddressesShareOneWrongKeyBudget_AndRegainATryAfterTheRefill()
     {
-        var (rules, server) = CreateServer();
+        var (_, server) = CreateServer();
         for (int i = 0; i < RestClientLimits.WrongKeyBurst; i++)
-            Assert.Equal(401, (await AddRule(server, i, key: "guess", client: AnotherPC)).StatusCode);
+            Assert.Equal(401, (await AddRule(server, i, key: "guess")).StatusCode);
 
-        var shutOut = await AddRule(server, 100, client: AnotherPC);
-        _nowMs += (long)RestClientLimits.WrongKeyRefill.TotalMilliseconds;
-        var back = await AddRule(server, 101, client: AnotherPC);
-
+        var shutOut = await AddRule(server, 100, key: "guess", client: "::1");
         Assert.Equal(429, shutOut.StatusCode);
         Assert.Contains("wrong api keys", shutOut.Body);
         Assert.Equal(6, shutOut.RetryAfterSeconds);
-        Assert.Equal(201, back.StatusCode);
-        Assert.Equal("app101", Assert.Single(rules.GetAllRules()).ProcessName);
+        _nowMs += (long)RestClientLimits.WrongKeyRefill.TotalMilliseconds;
+        Assert.Equal(401, (await AddRule(server, 101, key: "guess", client: "127.0.0.2")).StatusCode);
     }
 
     [Fact]
@@ -218,7 +219,7 @@ public class RestApiServerTests
         // working by sending wrong ones. Refilled as the service does it, 50 requests a second.
         var (rules, router, options) = CreateRouter();
         using var server = new RestApiServer(router, options, NullLogger<RestApiServer>.Instance,
-            ManualLimits, () => _nowMs, RestClientLimits.RefillPeriod);
+            _switch, new RestClientLimits(() => _nowMs, autoReplenishment: true));
         for (int i = 0; i < 100; i++)
         {
             var guess = await AddRule(server, i, key: "guess").WaitAsync(Timeout);
@@ -253,7 +254,7 @@ public class RestApiServerTests
         Assert.False(right.IsCompleted);
 
         await Task.Delay(150);
-        server.RefillAll();
+        _limits.RefillRequests();
         Assert.Equal(429, (await wrong.WaitAsync(Timeout)).StatusCode);
         Assert.Equal(201, (await right.WaitAsync(Timeout)).StatusCode);
     }
@@ -300,7 +301,7 @@ public class RestApiServerTests
     {
         var (_, server) = CreateServer();
         Assert.Equal(201, (await AddRule(server, 0)).StatusCode);
-        _nowMs += (long)RestApiServer.IdleClient.TotalMilliseconds;
+        _nowMs += (long)TimeSpan.FromMinutes(10).TotalMilliseconds;
 
         for (int i = 0; i < RestClientLimits.WrongKeyBurst; i++)
             Assert.Equal(401, (await AddRule(server, i, key: "guess")).StatusCode);
@@ -320,13 +321,14 @@ public class RestApiServerTests
     }
 
     [Fact]
-    public async Task MissingKeysFromAnotherPC_DontCostATry()
+    public async Task MissingKeysDontCostATry()
     {
         var (_, server) = CreateServer();
         for (int i = 0; i < 3 * RestClientLimits.WrongKeyBurst; i++)
-            Assert.Equal(401, (await AddRule(server, i, key: null, client: "192.168.1.20")).StatusCode);
+            Assert.Equal(401, (await AddRule(server, i, key: null)).StatusCode);
 
-        Assert.Equal(201, (await AddRule(server, 0, client: "192.168.1.20")).StatusCode);
+        Assert.Equal(401, (await AddRule(server, 0, key: "guess")).StatusCode);
+        Assert.Equal(201, (await AddRule(server, 0)).StatusCode);
     }
 
     [Fact]
@@ -334,168 +336,48 @@ public class RestApiServerTests
     {
         var (_, server) = CreateServer();
         for (int i = 0; i < RestClientLimits.WrongKeyBurst; i++)
-        {
             await AddRule(server, i, key: "guess");
-            await AddRule(server, i, key: "guess", client: AnotherPC);
-        }
 
         Assert.Equal(200, (await ReadStatus(server)).StatusCode);
-        // The answer to a read from another PC needs the key, so its lockout covers that too.
-        Assert.Equal(429, (await ReadStatus(server, key: "secret", client: AnotherPC)).StatusCode);
     }
 
     [Fact]
-    public async Task WrongKeysFromOneAddress_DontShutOutAnother()
+    public void AnIPv6LoopbackPrefix_IsKept()
     {
-        var (_, server) = CreateServer();
-        for (int i = 0; i < RestClientLimits.WrongKeyBurst; i++)
-            await AddRule(server, i, key: "guess", client: "192.168.1.20");
-
-        Assert.Equal(201, (await AddRule(server, 0, client: "192.168.1.30")).StatusCode);
-        Assert.Equal(429, (await AddRule(server, 1, client: "192.168.1.20")).StatusCode);
-    }
-
-    [Fact]
-    public async Task AClientQuietForTenMinutes_IsForgotten_AndABusyOneIsKept()
-    {
-        var made = new List<RestClientLimits>();
-        var (_, server) = CreateServer(() =>
-        {
-            var limits = ManualLimits();
-            made.Add(limits);
-            return limits;
-        });
-        await AddRule(server, 0, client: "192.168.1.20");
-        await AddRule(server, 1, client: "192.168.1.30");
-
-        _nowMs += (long)RestApiServer.IdleClient.TotalMilliseconds - 1000;
-        await AddRule(server, 2, client: "192.168.1.30");
-        _nowMs += 1000;
-        server.RefillAll();
-        await AddRule(server, 3, client: "192.168.1.20");
-        await AddRule(server, 4, client: "192.168.1.30");
-
-        Assert.Equal(3, made.Count);
-        await Assert.ThrowsAsync<ObjectDisposedException>(async () => await made[0].WaitTurnAsync(CancellationToken.None));
-    }
-
-    [Fact]
-    public async Task AFullTableOfBusyClients_TurnsANewOneAway_InsteadOfForgettingAGuesser()
-    {
-        var (_, router, options) = CreateRouter();
-        using var server = new RestApiServer(router, options, NullLogger<RestApiServer>.Instance,
-            ManualLimits, () => _nowMs, refillEvery: null) { MaxClients = 2 };
-
-        for (int i = 0; i < RestClientLimits.WrongKeyBurst; i++)
-            Assert.Equal(401, (await AddRule(server, i, key: "guess", client: "192.168.1.20")).StatusCode);
-        _nowMs += 1000;
-        Assert.Equal(201, (await AddRule(server, 0, client: "192.168.1.30")).StatusCode);
-        _nowMs += 1000;
-
-        var newcomer = await AddRule(server, 1, client: "192.168.1.40");
-        Assert.Equal(429, newcomer.StatusCode);
-        Assert.Contains("too many clients", newcomer.Body);
-        // Forgetting the guesser to make room would have handed it a fresh set of tries.
-        Assert.Equal(429, (await AddRule(server, 2, key: "guess", client: "192.168.1.20")).StatusCode);
-
-        // Once the clients in the table have gone quiet, there's room again.
-        _nowMs += (long)RestApiServer.IdleClient.TotalMilliseconds;
-        Assert.Equal(201, (await AddRule(server, 3, client: "192.168.1.40")).StatusCode);
-    }
-
-    [Fact]
-    public async Task AFullTable_StillLetsThisPCsOwnProgramsIn()
-    {
-        var (_, router, options) = CreateRouter();
-        using var server = new RestApiServer(router, options, NullLogger<RestApiServer>.Instance,
-            ManualLimits, () => _nowMs, refillEvery: null) { MaxClients = 1 };
-        Assert.Equal(201, (await AddRule(server, 0, client: "192.168.1.20")).StatusCode);
-
-        var local = await server.HandleAsync(RestApiServer.ClientKey(IPAddress.Loopback),
-            new RestApiRequest("GET", "/api/v1/status", string.Empty, string.Empty, true, null),
-            () => Task.FromResult(string.Empty), CancellationToken.None);
-
-        Assert.Equal(200, local.StatusCode);
-    }
-
-    [Theory]
-    [InlineData("127.0.0.1", "loopback")]
-    [InlineData("127.0.0.2", "loopback")]
-    [InlineData("::1", "loopback")]
-    [InlineData("::ffff:127.0.0.1", "loopback")]
-    [InlineData("::ffff:192.168.1.5", "192.168.1.5")]
-    [InlineData("192.168.1.5", "192.168.1.5")]
-    [InlineData("2001:db8:1:2:aaaa::1", "2001:db8:1:2::/64")]
-    [InlineData("2001:db8:1:2:bbbb:cccc:dddd:2", "2001:db8:1:2::/64")]
-    [InlineData("2001:db8:1:3::1", "2001:db8:1:3::/64")]
-    public void ClientKey_GroupsTheAddressesOneMachineCanSendFrom(string address, string client)
-    {
-        Assert.Equal(client, RestApiServer.ClientKey(IPAddress.Parse(address)));
-    }
-
-    [Fact]
-    public void PlainHttpWarning_NamesTheRemotePrefixesThatSendTheKeyInClearText()
-    {
-        var warning = RestApiServer.PlainHttpWarning([
-            "http://127.0.0.1:47719/", "http://localhost:47719/", "http://[::1]:47719/",
-            "https://+:47720/", "http://+:47719/", "http://192.168.1.5:47719/"]);
-
-        Assert.NotNull(warning);
-        Assert.Contains("http://+:47719/", warning);
-        Assert.Contains("http://192.168.1.5:47719/", warning);
-        Assert.DoesNotContain("127.0.0.1", warning);
-        Assert.DoesNotContain("localhost", warning);
-        Assert.DoesNotContain("[::1]", warning);
-        Assert.DoesNotContain("https://+:47720/", warning);
-        Assert.Contains("automation-api.md", warning);
-    }
-
-    [Fact]
-    public void PlainHttpWarning_IsNothingForLoopbackOrHttps()
-    {
-        Assert.Null(RestApiServer.PlainHttpWarning(["http://127.0.0.1:47719/", "http://[::1]:47719/", "https://+:47720/"]));
-    }
-
-    [Fact]
-    public void AnIPv6LoopbackPrefix_IsKeptWithoutRemoteMode()
-    {
-        // Uri.Host keeps the brackets, so [::1] never matched "::1" and was dropped as a remote bind.
-        var options = RestApiOptions.Create("http://[::1]:47719/", apiKey: null, remoteRequested: false, disabled: false);
+        var options = RestApiOptions.Create("http://[::1]:47719/", savedKey: null);
 
         Assert.Equal(["http://[::1]:47719/"], options.Urls);
     }
 
     [Theory]
     // Each loopback name, with the port the API listens on.
-    [InlineData("http://127.0.0.1:47719/", "127.0.0.1:47719", null, true, true)]
-    [InlineData("http://127.0.0.1:47719/", "localhost:47719", null, true, true)]
-    [InlineData("http://127.0.0.1:47719/", "LocalHost:47719", null, true, true)]
-    [InlineData("http://127.0.0.1:47719/", "[::1]:47719", null, true, true)]
-    [InlineData("http://127.0.0.1:47719/", "127.0.0.1:47719", "http://127.0.0.1:47719", true, true)]
-    [InlineData("http://127.0.0.1:47719/", "127.0.0.1:47719", "http://localhost:47719", true, true)]
+    [InlineData("http://127.0.0.1:47719/", "127.0.0.1:47719", null, true)]
+    [InlineData("http://127.0.0.1:47719/", "localhost:47719", null, true)]
+    [InlineData("http://127.0.0.1:47719/", "LocalHost:47719", null, true)]
+    [InlineData("http://127.0.0.1:47719/", "[::1]:47719", null, true)]
+    [InlineData("http://127.0.0.1:47719/", "127.0.0.1:47719", "http://127.0.0.1:47719", true)]
+    [InlineData("http://127.0.0.1:47719/", "127.0.0.1:47719", "http://localhost:47719", true)]
     // A name pointed at 127.0.0.1, a missing Host, another port, a page on another site.
-    [InlineData("http://127.0.0.1:47719/", "rebound.example:47719", null, true, false)]
-    [InlineData("http://127.0.0.1:47719/", "rebound.example:47719", "http://rebound.example:47719", true, false)]
-    [InlineData("http://127.0.0.1:47719/", null, null, true, false)]
-    [InlineData("http://127.0.0.1:47719/", "", null, true, false)]
-    [InlineData("http://127.0.0.1:47719/", "127.0.0.1:8080", null, true, false)]
-    [InlineData("http://127.0.0.1:47719/", "127.0.0.1", null, true, false)]
-    [InlineData("http://127.0.0.1:47719/", "127.0.0.1:47719", "https://site.example", true, false)]
-    [InlineData("http://127.0.0.1:47719/", "127.0.0.1:47719", "null", true, false)]
-    // A configured prefix's own host, with a port the scheme leaves out.
-    [InlineData("http://127.0.0.1:47719/;https://my-pc:47720/", "my-pc:47720", null, false, true)]
-    [InlineData("http://127.0.0.1:47719/;https://my-pc:47720/", "my-pc:47720", "https://my-pc:47720", false, true)]
-    [InlineData("http://127.0.0.1:47719/;https://my-pc:47720/", "my-pc:47719", null, false, false)]
-    [InlineData("https://my-pc/", "my-pc", null, false, true)]
-    // Through a wildcard, another PC may name this one any way (it needs the key), this PC may not.
-    [InlineData("https://+:47720/", "my-pc:47720", null, false, true)]
-    [InlineData("https://+:47720/", "my-pc:47720", "https://my-pc:47720", false, true)]
-    [InlineData("https://+:47720/", "my-pc:47720", "https://site.example", false, false)]
-    [InlineData("https://+:47720/", "my-pc:47720", null, true, false)]
-    [InlineData("https://+:47720/", "127.0.0.1:47720", null, true, true)]
-    public void NamesThisApi_TakesOnlyItsOwnHostsAndOrigins(string urls, string? host, string? origin, bool loopback, bool named)
+    [InlineData("http://127.0.0.1:47719/", "rebound.example:47719", null, false)]
+    [InlineData("http://127.0.0.1:47719/", "rebound.example:47719", "http://rebound.example:47719", false)]
+    [InlineData("http://127.0.0.1:47719/", null, null, false)]
+    [InlineData("http://127.0.0.1:47719/", "", null, false)]
+    [InlineData("http://127.0.0.1:47719/", "127.0.0.1:8080", null, false)]
+    [InlineData("http://127.0.0.1:47719/", "127.0.0.1", null, false)]
+    [InlineData("http://127.0.0.1:47719/", "127.0.0.1:47719", "https://site.example", false)]
+    [InlineData("http://127.0.0.1:47719/", "127.0.0.1:47719", "null", false)]
+    [InlineData("https://localhost/", "localhost", "https://localhost", true)]
+    [InlineData("https://localhost/", "localhost:443", "https://localhost", true)]
+    [InlineData("http://127.0.0.2:47719/", "127.0.0.2:47719", null, true)]
+    [InlineData("https://my-pc/", "my-pc", null, false)]
+    [InlineData("https://+:47720/", "my-pc:47720", null, false)]
+    [InlineData("https://+:47720/", "127.0.0.1:47720", null, false)]
+    public void NamesThisApi_TakesOnlyItsOwnHostsAndOrigins(string urls, string? host, string? origin, bool named)
     {
-        Assert.Equal(named, RestApiServer.NamesThisApi(urls.Split(';'), host, origin, loopback));
+        var (_, router, _) = CreateRouter();
+        var options = RestApiOptions.Create(urls, savedKey: "secret");
+        using var server = new RestApiServer(router, options, NullLogger<RestApiServer>.Instance, _switch);
+        Assert.Equal(named, server.NamesThisApi(host, origin));
     }
 
     [Fact]
@@ -509,8 +391,8 @@ public class RestApiServerTests
         }
         var prefix = $"http://127.0.0.1:{port}/";
         var (rules, router, _) = CreateRouter();
-        var options = RestApiOptions.Create(prefix, apiKey: "secret", remoteRequested: false, disabled: false);
-        using var server = new RestApiServer(router, options, NullLogger<RestApiServer>.Instance);
+        var options = RestApiOptions.Create(prefix, savedKey: "secret");
+        using var server = new RestApiServer(router, options, NullLogger<RestApiServer>.Instance, _switch);
         using var listener = new HttpListener();
         listener.Prefixes.Add(prefix);
         listener.Start();

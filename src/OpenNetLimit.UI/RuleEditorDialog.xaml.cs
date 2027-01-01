@@ -399,8 +399,7 @@ public partial class RuleEditorDialog : Window
     {
         var typed = PathBox.Text;
         var path = typed.Trim().Trim('"').Trim();
-        // A screenshot would otherwise show what this PC runs.
-        if (path.Length == 0 || MarketingCapture.IsEnabled)
+        if (path.Length == 0)
         {
             PathMatchText.Visibility = Visibility.Collapsed;
             return;
@@ -605,11 +604,10 @@ internal static class EditorChoices
         combo.Items.Clear();
         if (existingActiveUntil is { } until)
         {
-            var local = (until.Kind == DateTimeKind.Local ? until : DateTime.SpecifyKind(until, DateTimeKind.Utc).ToLocalTime())
-                .ToString("g", CultureInfo.CurrentCulture);
+            var local = until.ToLocalTime();
             combo.Items.Add(new WpfComboBoxItem
             {
-                Content = LocalizationManager.Format("Duration_KeepUntil", local),
+                Content = LocalizationManager.Format("Duration_KeepUntil", ClockText.WithDate(local, CultureInfo.CurrentCulture)),
                 Tag = RuleDurationPreset.KeepExisting
             });
         }

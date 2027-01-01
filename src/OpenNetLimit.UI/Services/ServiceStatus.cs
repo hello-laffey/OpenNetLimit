@@ -1,8 +1,8 @@
-using System.Globalization;
 using System.IO;
 using System.Security;
 using System.Text.Json;
 using Microsoft.Win32;
+using OpenNetLimit.Core;
 using OpenNetLimit.Core.IPC;
 
 namespace OpenNetLimit.UI.Services;
@@ -25,7 +25,7 @@ public sealed record ServiceStatusView(
     /// <summary>The text, with when a timed pause ends in this PC's time.</summary>
     public string ResolveText() =>
         Text ?? (PausedUntil is { } until
-            ? LocalizationManager.Format("Status_PausedUntil", until.ToLocalTime().ToString("t", CultureInfo.CurrentCulture))
+            ? LocalizationManager.Format("Status_PausedUntil", ClockText.Minutes(until.ToLocalTime()))
             : LocalizationManager.Text(TextKey));
 
     /// <summary>What's wrong with the engine, then what else the service ran into.</summary>
@@ -53,6 +53,7 @@ public sealed class ServiceStatusTracker
     private const string PipeClientNotRunning = "Service not running";
 
     private bool _connectAttempted;
+    internal ServiceStartType? StoppedStartType { get; private set; }
 
     public ServiceStatusView Current { get; private set; } = new(ConnectionState.Disconnected, "Status_Disconnected");
 
@@ -76,6 +77,7 @@ public sealed class ServiceStatusTracker
     public void ConnectFailed(ServiceInstallState install, string? clientError, NotTheServiceException? impostor = null,
         ServiceStartType? startType = null)
     {
+        StoppedStartType = startType;
         if (impostor is not null)
         {
             var program = impostor.ProgramName is { } name
@@ -107,6 +109,15 @@ public sealed class ServiceStatusTracker
             CanStart: true));
     }
 
+    internal void PortableDisconnected(string? reason) =>
+        Set(reason is null
+            ? new ServiceStatusView(ConnectionState.Connecting, "Status_Connecting")
+            : new ServiceStatusView(ConnectionState.Error, "Status_ServiceNotInstalled", DetailKey: reason));
+
+    internal void MonitoringStopped(bool service) =>
+        Set(new ServiceStatusView(ConnectionState.Disconnected, "Monitor_Stopped",
+            DetailKey: "Monitor_RestartHint", CanStart: service));
+
     /// <summary>Applies a STATUS reply. Null means the service answered but gave no usable status.</summary>
     public void StatusReceived(DiagnosticInfo? diagnostics)
     {
@@ -121,7 +132,8 @@ public sealed class ServiceStatusTracker
 
         if (diagnostics is null || diagnostics.Running)
         {
-            Set(new ServiceStatusView(ConnectionState.Connected, "Status_Connected", Problem: diagnostics?.Problem));
+            Set(new ServiceStatusView(ConnectionState.Connected,
+                diagnostics?.Portable == true ? "Portable_Connected" : "Status_Connected", Problem: diagnostics?.Problem));
             return;
         }
 

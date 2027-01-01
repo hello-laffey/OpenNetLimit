@@ -27,6 +27,50 @@ public sealed class TrayStatusTests
     };
 
     [Fact]
+    public void InTray_TheSpeedWindowStaysLiveWithoutBuildingRowsOrChartingStaleRates() => WpfApp.Run(() =>
+    {
+        using var vm = new MainViewModel(false, true) { SpeedWindowVisible = true };
+        vm.ApplyEngineStatus(Running, announceUnload: false);
+        var background = new TrafficSnapshot { TotalDownloadBytesPerSecond = 2048, Processes = [App("old")] };
+        vm.ApplySnapshot(background, 1);
+        Assert.Equal(ProcessViewModel.FormatBytes(2048), vm.TotalDownload);
+        Assert.Empty(vm.Processes);
+        Assert.True(vm.Chart.IsEmpty);
+
+        vm.SetWindowActivity(visible: true, realtime: true);
+        vm.ChartVisible = true;
+        vm.ApplySnapshot(new TrafficSnapshot { Processes = [App("current")] }, 2);
+        Assert.Equal("current", Assert.Single(vm.Processes).ProcessName);
+        Assert.Equal(0d, vm.Chart.ChartXAxes[0].MaxLimit);
+
+        vm.SetWindowActivity(visible: false, realtime: true);
+        vm.ApplySnapshot(background, 3);
+        Assert.True(vm.Chart.IsEmpty);
+        Assert.Equal("current", Assert.Single(vm.Processes).ProcessName);
+    });
+
+    [Fact]
+    public void OtherTabs_KeepOnlyTheLatestMinuteUntilTheChartIsShown() => WpfApp.Run(() =>
+    {
+        using var vm = new MainViewModel();
+        vm.ApplyEngineStatus(Running, announceUnload: false);
+        vm.SetWindowActivity(visible: true, realtime: false);
+        var point = new TrafficSnapshot { TotalDownloadBytesPerSecond = 1024, Processes = [App("current")] };
+        vm.ApplySnapshot(new TrafficSnapshot { TotalDownloadBytesPerSecond = 1_000_000 }, 1);
+        for (int i = 2; i <= 80; i++) vm.ApplySnapshot(point, i);
+        Assert.True(vm.Chart.IsEmpty);
+        Assert.Empty(vm.Processes);
+
+        vm.SetWindowActivity(visible: true, realtime: true);
+        Assert.Equal("current", Assert.Single(vm.Processes).ProcessName);
+        vm.ChartVisible = true;
+        vm.ApplySnapshot(new TrafficSnapshot { TotalDownloadBytesPerSecond = 1024 }, 81, ratesOnly: true);
+        Assert.Equal("current", Assert.Single(vm.Processes).ProcessName);
+        Assert.Equal(59d, vm.Chart.ChartXAxes[0].MaxLimit);
+        Assert.Equal(1024d, vm.Chart.ChartYAxes[0].MaxLimit);
+    });
+
+    [Fact]
     public void Tooltip_SaysTheSpeedsAndHowManyLimitsHold_OrThatTheEngineIsPausedOrStopped()
     {
         const long down = 2_200_000, up = 300_000;

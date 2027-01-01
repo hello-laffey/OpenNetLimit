@@ -34,13 +34,13 @@ internal sealed record CheckLine(CheckMark Mark, string Text, ServiceFix Fix = S
 internal static class SetupCheck
 {
     /// <summary>The script that installs the service from the ZIP, null when the app didn't come with one.</summary>
-    internal static string? InstallScript
+    internal static string? InstallScript => FindScript("Install-Service.ps1");
+    internal static string? UninstallScript => FindScript("Uninstall-Service.ps1");
+
+    private static string? FindScript(string file)
     {
-        get
-        {
-            var path = Path.Combine(AppContext.BaseDirectory, "Install-Service.ps1");
-            return File.Exists(path) ? path : null;
-        }
+        var path = Path.Combine(AppContext.BaseDirectory, file);
+        return File.Exists(path) ? path : null;
     }
 
     internal static bool IsAdministrator()
@@ -57,7 +57,7 @@ internal static class SetupCheck
     internal static CheckLine Service(ServiceInstallState install, bool? running, bool canInstall) => install switch
     {
         ServiceInstallState.NotInstalled when canInstall =>
-            new CheckLine(CheckMark.Missing, LocalizationManager.Text("Setup_CheckServiceMissing"), ServiceFix.Install),
+            new CheckLine(CheckMark.Ok, LocalizationManager.Text("Setup_CheckServiceMissing"), ServiceFix.Install),
         ServiceInstallState.NotInstalled =>
             new CheckLine(CheckMark.Missing, LocalizationManager.Text("Setup_CheckServiceMissingSetup")),
         ServiceInstallState.Installed when running == true =>
@@ -87,12 +87,42 @@ internal static class SetupCheck
         return numbers.Count >= 2 ? numbers[1] == "4" : null;
     }
 
-    /// <summary>Runs Install-Service.ps1 as administrator, hidden. Null when it can't be started.</summary>
-    internal static ProcessStartInfo? BuildInstallStartInfo(string script)
+    // The elevated run hides stderr. Check under the caller's token first, while portable
+    // monitoring is still running and we can report the offending account, path or file.
+    internal static async Task<string?> CheckInstallAsync(string script)
     {
+        var info = BuildScriptStartInfo(script);
+        if (info is null) return LocalizationManager.Text("Setup_CheckServiceMissingSetup");
+        info.UseShellExecute = false;
+        info.Verb = string.Empty;
+        info.CreateNoWindow = true;
+        info.RedirectStandardOutput = info.RedirectStandardError = true;
+        info.StandardOutputEncoding = info.StandardErrorEncoding = System.Text.Encoding.UTF8;
+        info.Environment.Remove("PSModulePath");
+        info.ArgumentList.Add("-CheckOnly");
+        using var process = Process.Start(info) ?? throw new InvalidOperationException(info.FileName);
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        var detail = (await stdout).Trim();
+        var error = (await stderr).Trim();
+        return process.ExitCode switch
+        {
+            0 => null,
+            10 => LocalizationManager.Format("Install_Incomplete", detail),
+            11 => LocalizationManager.Format("Install_NameTaken", detail),
+            12 => LocalizationManager.Format("Install_UnsafeFolder", detail),
+            _ => LocalizationManager.Format("Setup_FixFailed", error.Length == 0 ? process.ExitCode : error)
+        };
+    }
+
+    /// <summary>Runs a packaged service script as administrator, hidden.</summary>
+    internal static ProcessStartInfo? BuildScriptStartInfo(string script, bool monitorOnly = false)
+    {
+        List<string> arguments = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script];
+        if (monitorOnly) arguments.Add("-MonitorOnly");
         var startInfo = UiPreferences.BuildElevationStartInfo(
-            Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
-            ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script]);
+            Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"), arguments);
         if (startInfo is not null)
             startInfo.WindowStyle = ProcessWindowStyle.Hidden;
         return startInfo;
