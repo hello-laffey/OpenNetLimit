@@ -24,6 +24,7 @@ namespace OpenNetLimit.Tests;
 public sealed class HistoryRetentionTests
 {
     private static readonly DateTime Cleanup = new(2026, 12, 24, 14, 20, 0, DateTimeKind.Utc);
+    private static string CleanupDisplay => $"{Cleanup.ToLocalTime():d} {Cleanup.ToLocalTime():HH':'mm}";
 
     [Theory]
     [InlineData("""{"hourlyDays":30}""", 30, null)]
@@ -209,7 +210,7 @@ public sealed class HistoryRetentionTests
         await editor.SaveAsync(new HistoryRetentionChange { HourlyDays = 30 });
 
         Assert.Equal(30, service.Kept.HourlyDays);
-        Assert.Equal(LocalizationManager.Format("History_RemovesHourly", 30, Cleanup.ToLocalTime().ToString("g")), notices.Text);
+        Assert.Equal(LocalizationManager.Format("History_RemovesHourly", 30, CleanupDisplay), notices.Text);
         Assert.Equal(LocalizationManager.Text("Rules_Undo"), notices.ActionText);
         Assert.False(notices.IsLeaving);
 
@@ -233,7 +234,7 @@ public sealed class HistoryRetentionTests
         await notices.ActAsync();
 
         Assert.Equal(HistoryRetention.Default, service.Kept);
-        Assert.Equal(LocalizationManager.Format("History_RestoredLate", Cleanup.ToLocalTime().ToString("g")), notices.Text);
+        Assert.Equal(LocalizationManager.Format("History_RestoredLate", CleanupDisplay), notices.Text);
     });
 
     [Fact]
@@ -269,7 +270,7 @@ public sealed class HistoryRetentionTests
 
         await editor.SaveAsync(new HistoryRetentionChange { HourlyDays = 60 });
         await editor.SaveAsync(new HistoryRetentionChange { HourlyDays = 30 });
-        Assert.Equal(LocalizationManager.Format("History_RemovesHourly", 30, Cleanup.ToLocalTime().ToString("g")), notices.Text);
+        Assert.Equal(LocalizationManager.Format("History_RemovesHourly", 30, CleanupDisplay), notices.Text);
         await notices.ActAsync();
         Assert.Equal(60, service.Kept.HourlyDays);
     });

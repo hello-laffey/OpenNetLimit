@@ -970,30 +970,28 @@ public class HistoryViewModel : INotifyPropertyChanged, IDisposable
     }
 
     /// <summary>
-    /// The chart's label for a period: the hour in <paramref name="zone"/>, the day or the month,
-    /// the way the language writes them ("9 AM", "Dec 18" and "Dec 2026", or "9:00" and "18 dic").
+    /// Local hour for the axis and tooltip. Keep minutes where UTC buckets start between local hours.
+    /// Day and month labels follow the display language.
     /// </summary>
     internal static string FormatLabel(string period, bool isHourly, TimeZoneInfo zone, CultureInfo? culture = null)
     {
+        if (isHourly)
+        {
+            if (LocalSpan(period, hourly: true, zone) is not { } hour)
+                return period;
+            return hour.Start.Minute == 0
+                ? hour.Start.ToString("HH", CultureInfo.InvariantCulture)
+                : ClockText.Minutes(hour.Start);
+        }
+
         culture ??= CultureInfo.CurrentCulture;
         var dates = culture.DateTimeFormat;
-        if (isHourly && LocalSpan(period, hourly: true, zone) is { } hour)
-            return hour.Start.ToString(dates.ShortTimePattern.Contains('h') && hour.Start.Minute == 0
-                ? HourPattern(dates.ShortTimePattern)
-                : dates.ShortTimePattern, culture);
-        if (!isHourly && DateTime.TryParseExact(period, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
+        if (DateTime.TryParseExact(period, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
             return day.ToString(dates.MonthDayPattern.Replace("MMMM", "MMM", StringComparison.Ordinal), culture);
-        if (!isHourly && DateTime.TryParseExact(period, MonthFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var month))
+        if (DateTime.TryParseExact(period, MonthFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var month))
             return month.ToString(dates.YearMonthPattern.Replace("MMMM", "MMM", StringComparison.Ordinal), culture);
         return period;
     }
-
-    /// <summary>
-    /// A 12-hour clock without its minutes: "h:mm tt" to "h tt". Windows puts a narrow space before
-    /// the AM, which the chart's font may not have.
-    /// </summary>
-    private static string HourPattern(string shortTime) =>
-        shortTime.Replace(":mm", string.Empty, StringComparison.Ordinal).Replace((char)0x202F, ' ');
 
     private void OnThemeChanged(AppTheme _)
     {

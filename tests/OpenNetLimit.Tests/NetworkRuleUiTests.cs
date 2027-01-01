@@ -125,7 +125,7 @@ public sealed class NetworkRuleUiTests
         editor.SaveButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
 
         Assert.Equal([new ScheduleHours(new TimeOnly(13, 0), new TimeOnly(17, 0))], saved!.Schedule!.MoreHours!);
-        Assert.Contains(LocalizationManager.Format("Rules_TimeRange", new TimeOnly(13, 0).ToString("t"), new TimeOnly(17, 0).ToString("t")),
+        Assert.Contains(LocalizationManager.Format("Rules_TimeRange", "13:00", "17:00"),
             RuleRow.ScheduleOf(saved.Schedule));
     });
 

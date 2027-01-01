@@ -1,4 +1,3 @@
-using System.Globalization;
 using OpenNetLimit.Core;
 using OpenNetLimit.Core.Models;
 using OpenNetLimit.UI.Services;
@@ -22,7 +21,7 @@ public static class AskPromptText
     public static string Held(AskPrompt prompt) => LocalizationManager.Format(
         prompt.HeldPackets == 1 ? "Ask_PromptHeldOne" : "Ask_PromptHeldMany",
         prompt.HeldPackets,
-        prompt.FirstAttemptAt.ToLocalTime().ToString("T", CultureInfo.CurrentCulture));
+        ClockText.Seconds(prompt.FirstAttemptAt.ToLocalTime()));
 
     public static string Position(int index, int count) => LocalizationManager.Format("Ask_PromptPosition", index + 1, count);
 

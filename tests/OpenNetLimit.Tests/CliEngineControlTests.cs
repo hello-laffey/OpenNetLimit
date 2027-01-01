@@ -26,6 +26,14 @@ public sealed class CliEngineControlTests
     }
 
     [Fact]
+    public void TimedPause_ReportsTheLocalResumeTimeOnA24HourClock()
+    {
+        var until = new DateTime(2026, 12, 18, 17, 5, 0, DateTimeKind.Local).ToUniversalTime();
+        Cli.NotePausedUntil($$"""{"paused":true,"pausedUntil":"{{until:O}}"}""", _error);
+        Assert.Equal("Note: paused until 17:05, then it resumes by itself.", _error.ToString().TrimEnd());
+    }
+
+    [Fact]
     public void Paused_DriverUnloaded_ExitsZeroQuietly()
     {
         var code = Cli.PauseOutcome("""{"paused":true,"driverLoadedReason":null}""", _error);

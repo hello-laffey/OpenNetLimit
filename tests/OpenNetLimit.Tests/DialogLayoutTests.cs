@@ -240,7 +240,7 @@ public sealed class DialogLayoutTests
         Assert.Equal(until, dialog.ComputeActiveUntil());
     });
 
-    /// <summary>The box was too narrow for the date, so "Keep current (until 12/23/2026 1:35 AM)" lost its end.</summary>
+    /// <summary>The duration box should fit both the localized date and the 24-hour time.</summary>
     [Theory]
     [InlineData("en")]
     [InlineData("es")]
@@ -263,7 +263,7 @@ public sealed class DialogLayoutTests
 
             box.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
 
-            Assert.Contains("10:58", ((ComboBoxItem)box.SelectedItem).Content.ToString());
+            Assert.Contains("12/28/2026 22:58", ((ComboBoxItem)box.SelectedItem).Content.ToString());
             Assert.True(shown > 200, $"The box wasn't laid out: {shown}.");
             Assert.True(box.DesiredSize.Width <= shown + 0.5, $"The box is {shown} wide and needs {box.DesiredSize.Width}.");
         }

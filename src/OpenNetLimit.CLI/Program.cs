@@ -344,7 +344,7 @@ public static class Program
         if (TryParseStatus(statusJson, TextWriter.Null, out var status) && IsTrue(status, "paused")
             && status.TryGetProperty("pausedUntil", out var until) && until.ValueKind == JsonValueKind.String
             && until.TryGetDateTime(out var at))
-            error.WriteLine($"Note: paused until {at.ToLocalTime().ToString("t", CultureInfo.CurrentCulture)}, then it resumes by itself.");
+            error.WriteLine($"Note: paused until {ClockText.Minutes(at.ToLocalTime())}, then it resumes by itself.");
     }
 
     private static async Task<int> ResumeEngine()

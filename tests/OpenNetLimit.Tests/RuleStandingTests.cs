@@ -385,13 +385,12 @@ public sealed class RuleStandingTests
     public void WhenText_GivesTheDayOrTheDateOnlyWhenItsNeeded()
     {
         var culture = CultureInfo.GetCultureInfo("en-US");
-        string When(int day, int hour) => RuleStandings.WhenText(new DateTime(2026, 12, day, hour, 0, 0), WednesdayEvening, culture)
-            .Replace('\u202F', ' ');
+        string When(int day, int hour) => RuleStandings.WhenText(new DateTime(2026, 12, day, hour, 0, 0), WednesdayEvening, culture);
 
-        Assert.Equal("10:00 PM", When(16, 22));
-        Assert.Equal("Thu 9:00 AM", When(17, 9));
-        Assert.Equal("Wed 9:00 AM", When(23, 9));
-        Assert.Equal("12/24/2026 9:00 AM", When(24, 9));
+        Assert.Equal("22:00", When(16, 22));
+        Assert.Equal("Thu 09:00", When(17, 9));
+        Assert.Equal("Wed 09:00", When(23, 9));
+        Assert.Equal("12/24/2026 09:00", When(24, 9));
     }
 
     private static async Task<RulesViewModel> ShowAsync(params BandwidthRule[] rules)

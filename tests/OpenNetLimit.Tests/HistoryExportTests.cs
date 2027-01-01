@@ -251,15 +251,30 @@ public sealed class HistoryExportTests
         });
     }
 
-    [Fact]
-    public void HourlyChartLabels_ShowLocalHoursTheWayTheLanguageWritesThem()
+    [Theory]
+    [InlineData("zh-Hans")]
+    [InlineData("en-US")]
+    [InlineData("es-ES")]
+    [InlineData("ko-KR")]
+    public void HourlyChartLabels_UseTwoDigitLocalHours(string language)
     {
-        var spanish = System.Globalization.CultureInfo.GetCultureInfo("es-ES");
-        Assert.Equal("9:00", HistoryViewModel.FormatLabel("2026-12-18T14", isHourly: true, FiveBehind, spanish));
-        Assert.Equal("22:00", HistoryViewModel.FormatLabel("2026-12-18T03", isHourly: true, FiveBehind, spanish));
+        var culture = CultureInfo.GetCultureInfo(language);
+        string Label(string utcHour) => HistoryViewModel.FormatLabel("2026-12-18T" + utcHour, true, FiveBehind, culture);
+        Assert.Equal("00", Label("05"));
+        Assert.Equal("01", Label("06"));
+        Assert.Equal("11", Label("16"));
+        Assert.Equal("12", Label("17"));
+        Assert.Equal("17", Label("22"));
+        Assert.Equal("23", Label("04"));
 
-        var american = System.Globalization.CultureInfo.GetCultureInfo("en-US");
-        Assert.Equal("9 AM", HistoryViewModel.FormatLabel("2026-12-18T14", isHourly: true, FiveBehind, american));
+        var offset = TimeZoneInfo.CreateCustomTimeZone("Half hour", TimeSpan.FromMinutes(330), "Half hour", "Half hour");
+        Assert.Equal("05:30", HistoryViewModel.FormatLabel("2026-12-18T00", true, offset, culture));
+    }
+
+    [Fact]
+    public void DailyAndMonthlyChartLabels_KeepLocalizedDates()
+    {
+        var american = CultureInfo.GetCultureInfo("en-US");
         Assert.Equal("Dec 18", HistoryViewModel.FormatLabel("2026-12-18", isHourly: false, FiveBehind, american));
         Assert.Equal("Dec 2026", HistoryViewModel.FormatLabel("2026-12", isHourly: false, FiveBehind, american));
         Assert.Equal("2026年12月", HistoryViewModel.FormatLabel("2026-12", isHourly: false, FiveBehind, System.Globalization.CultureInfo.GetCultureInfo("zh-CN")));

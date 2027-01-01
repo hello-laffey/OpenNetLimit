@@ -257,7 +257,6 @@ public sealed class RulesViewModelTests : IDisposable
         try
         {
             LocalizationManager.SetCulture("zh-Hans", save: false);
-            var culture = CultureInfo.CurrentCulture;
             var schedule = new RuleSchedule
             {
                 StartTime = new TimeOnly(9, 0), EndTime = new TimeOnly(17, 0),
@@ -266,8 +265,7 @@ public sealed class RulesViewModelTests : IDisposable
 
             var text = RuleRow.ScheduleOf(schedule);
 
-            var hours = LocalizationManager.Format("Rules_TimeRange",
-                new TimeOnly(9, 0).ToString("t", culture), new TimeOnly(17, 0).ToString("t", culture));
+            var hours = LocalizationManager.Format("Rules_TimeRange", "09:00", "17:00");
             Assert.Equal($"{hours}，周一、周三", text);
         }
         finally

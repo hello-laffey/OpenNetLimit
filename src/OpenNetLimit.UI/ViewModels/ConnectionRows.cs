@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using OpenNetLimit.Core;
 using OpenNetLimit.Core.Models;
 using OpenNetLimit.UI.Services;
 
@@ -18,7 +19,7 @@ public sealed class ConnectionRow : INotifyPropertyChanged
         Remote = RemoteOf(connection);
         RemoteAddress = $"{connection.RemoteAddress}:{connection.RemotePort}";
         LocalPort = connection.LocalPort.ToString(CultureInfo.InvariantCulture);
-        Since = connection.EstablishedAt.ToLocalTime().ToString("T", CultureInfo.CurrentCulture);
+        Since = ClockText.Seconds(connection.EstablishedAt.ToLocalTime());
     }
 
     /// <summary>The connection as the service listed it when the row was made, to name it when asking to close it.</summary>

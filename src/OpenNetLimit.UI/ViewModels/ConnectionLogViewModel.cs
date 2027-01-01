@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Data;
+using OpenNetLimit.Core;
 using OpenNetLimit.UI.Services;
 
 namespace OpenNetLimit.UI.ViewModels;
@@ -38,7 +39,7 @@ public sealed class ConnectionLogRow : INotifyPropertyChanged
     public string? RemoteDomain { get; init; }
     public string RuleName { get; init; } = string.Empty;
 
-    public string TimestampDisplay => TimestampUtc.ToLocalTime().ToString("T", CultureInfo.CurrentCulture);
+    public string TimestampDisplay => ClockText.Seconds(TimestampUtc.ToLocalTime());
 
     public bool IsBlocked => Action.Equals("Blocked", StringComparison.OrdinalIgnoreCase);
     public bool IsWaiting => Action.Equals("Waiting", StringComparison.OrdinalIgnoreCase);
@@ -105,7 +106,6 @@ public sealed class ConnectionLogRow : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RouteDisplay)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RuleDisplay)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DetailDisplay)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TimestampDisplay)));
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;

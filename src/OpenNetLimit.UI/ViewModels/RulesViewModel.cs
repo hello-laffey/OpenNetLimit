@@ -1234,7 +1234,7 @@ public sealed class RuleRow
             foreach (var hours in (schedule.MoreHours ?? []).Prepend(new ScheduleHours(start, end)))
             {
                 if (hours is { StartTime: { } from, EndTime: { } to })
-                    parts.Add(LocalizationManager.Format("Rules_TimeRange", from.ToString("t", culture), to.ToString("t", culture)));
+                    parts.Add(LocalizationManager.Format("Rules_TimeRange", RuleDraft.FormatTime(from), RuleDraft.FormatTime(to)));
             }
         }
         if (schedule.ActiveDays is { Length: > 0 } days)
@@ -1326,7 +1326,7 @@ public sealed class RuleRow
 
     /// <summary>The time when it's today, or else the day.</summary>
     private static string TimeOrDay(DateTime at, CultureInfo culture) =>
-        at.Date == DateTime.Today ? at.ToString("t", culture) : ShortDate(DateOnly.FromDateTime(at), culture);
+        at.Date == DateTime.Today ? ClockText.Minutes(at) : ShortDate(DateOnly.FromDateTime(at), culture);
 }
 
 /// <summary>One line of the alerts list.</summary>

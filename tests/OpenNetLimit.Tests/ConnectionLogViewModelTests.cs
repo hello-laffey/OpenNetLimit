@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using OpenNetLimit.Core.IPC;
+using OpenNetLimit.Core.Models;
 using OpenNetLimit.Engine.Monitoring;
 using OpenNetLimit.UI.Services;
 using OpenNetLimit.UI.ViewModels;
@@ -12,6 +13,24 @@ namespace OpenNetLimit.Tests;
 [Collection(CultureSwitchingCollection.Name)]
 public sealed class ConnectionLogViewModelTests
 {
+    [Theory]
+    [InlineData(0, "00:05:09")]
+    [InlineData(1, "01:05:09")]
+    [InlineData(11, "11:05:09")]
+    [InlineData(12, "12:05:09")]
+    [InlineData(17, "17:05:09")]
+    [InlineData(23, "23:05:09")]
+    public void ConnectionTimes_KeepLocalSecondsOnA24HourClock(int hour, string expected)
+    {
+        var utc = new DateTime(2026, 12, 18, hour, 5, 9, DateTimeKind.Local).ToUniversalTime();
+        var row = new ConnectionLogRow { TimestampUtc = utc };
+        Assert.Equal(expected, row.TimestampDisplay);
+        Assert.StartsWith($"2026-12-18 {expected}\t", row.FormatTsvLine());
+        Assert.Equal(expected, new ConnectionRow(new OpenConnection { EstablishedAt = utc }).Since);
+        Assert.Equal(LocalizationManager.Format("Ask_PromptHeldOne", 1, expected),
+            AskPromptText.Held(new AskPrompt { FirstAttemptAt = utc, HeldPackets = 1 }));
+    }
+
     private static string SampleLogJson(DateTime baseUtc) => JsonSerializer.Serialize(new object[]
     {
         new

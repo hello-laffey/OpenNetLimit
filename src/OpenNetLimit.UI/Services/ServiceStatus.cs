@@ -1,8 +1,8 @@
-using System.Globalization;
 using System.IO;
 using System.Security;
 using System.Text.Json;
 using Microsoft.Win32;
+using OpenNetLimit.Core;
 using OpenNetLimit.Core.IPC;
 
 namespace OpenNetLimit.UI.Services;
@@ -25,7 +25,7 @@ public sealed record ServiceStatusView(
     /// <summary>The text, with when a timed pause ends in this PC's time.</summary>
     public string ResolveText() =>
         Text ?? (PausedUntil is { } until
-            ? LocalizationManager.Format("Status_PausedUntil", until.ToLocalTime().ToString("t", CultureInfo.CurrentCulture))
+            ? LocalizationManager.Format("Status_PausedUntil", ClockText.Minutes(until.ToLocalTime()))
             : LocalizationManager.Text(TextKey));
 
     /// <summary>What's wrong with the engine, then what else the service ran into.</summary>
