@@ -8,8 +8,7 @@ namespace OpenNetLimit.Service.API;
 public sealed class ApiKeySettings
 {
     /// <summary>
-    /// The shortest key it takes. Another PC gets 10 tries a minute and this PC's programs 50 a
-    /// second between them, so length is what keeps a key from being guessed.
+    /// The shortest key it takes. This PC's programs share a budget of 50 requests per second.
     /// </summary>
     internal const int MinimumLength = 16;
 
@@ -49,11 +48,9 @@ public sealed class ApiKeySettings
             _options.UseSavedKey(key!);
         }
 
-        var message = _options.Enabled
-            ? "Saved the API key. The REST API takes it from now on, and after restarts too."
-            : "Saved the API key. The REST API is turned off (OPENNETLIMIT_API_DISABLED), so the key is used once it's back on.";
-        if (_options.Enabled && _options.RemoteRequested && !_options.RemoteEnabled)
-            message += " Remote access turns on at the next service start (Restart-Service OpenNetLimit).";
+        var message = _options.OffByEnvironment
+            ? "Saved the API key. The REST API is turned off (OPENNETLIMIT_API_DISABLED), so the key is used once it's back on."
+            : "Saved the API key. When enabled, the local REST API uses it from now on, and after restarts too.";
         if (_options.EnvironmentApiKey is not null)
             message += " OPENNETLIMIT_API_KEY is still in the service's Environment value, where every local user can read it. "
                 + "The service ignores it now, so remove it.";
@@ -76,11 +73,8 @@ public sealed class ApiKeySettings
             return "Removed the saved API key. The service uses OPENNETLIMIT_API_KEY from its Environment value again, "
                 + "where every local user can read it.";
 
-        var message = "Removed the saved API key. The REST API refuses changes from now on, until a key is set again. "
+        return "Removed the saved API key. The REST API refuses changes from now on, until a key is set again. "
             + "An administrator prompt can still make them over the named pipe.";
-        if (_options.RemoteEnabled)
-            message += " Remote requests are refused now, and remote access turns off at the next service start.";
-        return message;
     }
 
     /// <summary>Why a key won't do, or null when it will.</summary>

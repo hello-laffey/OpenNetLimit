@@ -42,7 +42,7 @@ internal static class AppIcons
         return waiting;
     }
 
-    private static ImageSource? Read(string path)
+    internal static ImageSource? Read(string path)
     {
         try
         {

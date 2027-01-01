@@ -457,7 +457,7 @@ public sealed class AlertDraftTests
     {
         var original = new BandwidthAlertRule
         {
-            ProcessPath = @"C:\Tools\obs64.exe", ThresholdBytesPerSecond = 1500, CooldownSeconds = 90, Enabled = false
+            ProcessPath = @"C:\Tools\obs64.exe", ThresholdBytesPerSecond = 1500, CooldownSeconds = 90, SustainedSeconds = 35, Enabled = false
         };
 
         var draft = AlertDraft.From(original);
@@ -468,6 +468,9 @@ public sealed class AlertDraftTests
         Assert.Equal(original.Id, alert.Id);
         Assert.Equal(1500, alert.ThresholdBytesPerSecond);
         Assert.Equal(90, alert.CooldownSeconds);
+        Assert.Equal(35, alert.SustainedSeconds);
+        draft.SustainedSeconds = "86401";
+        Assert.Equal("AlertEditor_BadDuration", draft.Build(original).ErrorKey);
         Assert.Equal(@"C:\Tools\obs64.exe", alert.ProcessPath);
         Assert.False(alert.Enabled);
     }

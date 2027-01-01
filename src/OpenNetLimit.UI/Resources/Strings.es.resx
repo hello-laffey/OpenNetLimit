@@ -84,7 +84,7 @@
   <data name="Setup_ReadyBodySecondary" xml:space="preserve"><value>Escribe un límite en la fila de una aplicación o haz clic derecho para ver más opciones. Al cerrar la ventana, OpenNetLimit puede quedarse en la bandeja del sistema.</value></data>
   <data name="Setup_ReadyHint" xml:space="preserve"><value>Elige Finalizar para abrirla.</value></data>
   <data name="Setup_ReadyTitle" xml:space="preserve"><value>Listo para empezar</value></data>
-  <data name="Setup_RequirementsAntivirus" xml:space="preserve"><value>Algunos antivirus marcan el controlador WinDivert. Si el tuyo lo hace, agrega una excepción.</value></data>
+  <data name="Setup_RequirementsAntivirus" xml:space="preserve"><value>Si el antivirus bloquea WinDivert, usa el modo de solo supervisión.</value></data>
   <data name="Setup_RequirementsStorage" xml:space="preserve"><value>Las reglas, el historial y los registros se guardan en este PC, en:</value></data>
   <data name="Setup_RequirementsTitle" xml:space="preserve"><value>Qué necesita</value></data>
   <data name="Setup_Title" xml:space="preserve"><value>Configurar OpenNetLimit</value></data>
@@ -107,9 +107,6 @@
   <data name="StatusBar_RecentAlerts" xml:space="preserve"><value>Alertas recientes: {0}</value></data>
   <data name="Theme_Dark" xml:space="preserve"><value>Oscuro</value></data>
   <data name="Theme_Light" xml:space="preserve"><value>Claro</value></data>
-  <data name="Updates_Tooltip" xml:space="preserve"><value>Busca una versión nueva en GitHub una vez al día. No descarga nada hasta que selecciones Actualizar.</value></data>
-  <data name="Update_Available" xml:space="preserve"><value>La versión {0} está disponible</value></data>
-  <data name="Update_Available_Tooltip" xml:space="preserve"><value>Abrir la página de la versión</value></data>
   <data name="Diagnose_Button" xml:space="preserve"><value>Archivo de diagnóstico</value></data>
   <data name="Diagnose_Tooltip" xml:space="preserve"><value>Guarda los detalles del servicio, el controlador y Windows en un .zip para adjuntarlo a un informe de error y luego lo muestra en su carpeta. Los nombres de aplicaciones, las direcciones y las claves no se incluyen.</value></data>
   <data name="Diagnose_Working" xml:space="preserve"><value>Creando el archivo de diagnóstico…</value></data>
@@ -457,8 +454,7 @@
   <data name="Settings_UnitBits" xml:space="preserve"><value>Bits por segundo (bps, Kbps, Mbps)</value></data>
   <data name="Settings_SectionBehavior" xml:space="preserve"><value>Bandeja e inicio</value></data>
   <data name="Settings_SectionIntegrations" xml:space="preserve"><value>Servicio e integraciones</value></data>
-  <data name="Settings_VirusTotalLabel" xml:space="preserve"><value>VirusTotal</value></data>
-  <data name="Settings_GeoIpLabel" xml:space="preserve"><value>GeoIP</value></data>
+  <data name="Settings_GeoIpLabel" xml:space="preserve"><value>GeoIP sin conexión</value></data>
   <data name="Settings_GeoIpFailed" xml:space="preserve"><value>No se pudo cargar la base de datos de países, así que las reglas por país no se aplican</value></data>
   <data name="Settings_ApiKeyLabel" xml:space="preserve"><value>Clave de API REST</value></data>
   <data name="Settings_RetentionLabel" xml:space="preserve"><value>Historial de tráfico</value></data>
@@ -470,7 +466,7 @@
   <data name="Settings_RetentionDays" xml:space="preserve"><value>{0} días</value></data>
   <data name="Settings_IntegrationsNote" xml:space="preserve"><value>Se configuran en el servicio, no aquí, así que ninguna clave aparece en esta ventana.</value></data>
   <data name="Settings_RestApiOn" xml:space="preserve"><value>API REST local, para scripts en este PC</value></data>
-  <data name="Settings_RestApiHint" xml:space="preserve"><value>La aplicación y onl no la necesitan. Si la desactivas, sigue desactivada tras reiniciar.</value></data>
+  <data name="Settings_RestApiHint" xml:space="preserve"><value>Desactivada de forma predeterminada. Solo se aceptan conexiones desde este PC. Ni la aplicación ni onl necesitan esta API.</value></data>
   <data name="Settings_RestApiOffByEnvironment" xml:space="preserve"><value>OPENNETLIMIT_API_DISABLED en el entorno del servicio la mantiene desactivada.</value></data>
   <data name="AutoPause_PausedDetail" xml:space="preserve"><value>Pausado automáticamente mientras se ejecuta {0}.</value></data>
   <data name="AutoPause_Started_Title" xml:space="preserve"><value>Pausa por un juego</value></data>
@@ -506,41 +502,10 @@
   <data name="Rules_ProfileAll" xml:space="preserve"><value>Todos los perfiles</value></data>
   <data name="RuleEditor_ProfileLabel" xml:space="preserve"><value>Perfil</value></data>
   <data name="RuleEditor_ProfileHint" xml:space="preserve"><value>Todos los perfiles, o solo mientras el que elijas esté activo.</value></data>
-  <data name="Menu_WhenTransferFinishes" xml:space="preserve"><value>Al terminar la transferencia…</value></data>
-  <data name="PowerWatch_DialogTitle" xml:space="preserve"><value>Al terminar la transferencia</value></data>
-  <data name="PowerWatch_DialogSubtitle" xml:space="preserve"><value>Suspende, hiberna o apaga el PC cuando {0} termine.</value></data>
-  <data name="PowerWatch_ActionLabel" xml:space="preserve"><value>Después</value></data>
-  <data name="PowerWatch_ActionSleep" xml:space="preserve"><value>Suspender</value></data>
-  <data name="PowerWatch_ActionHibernate" xml:space="preserve"><value>Hibernar</value></data>
-  <data name="PowerWatch_ActionShutdown" xml:space="preserve"><value>Apagar</value></data>
-  <data name="PowerWatch_ThresholdLabel" xml:space="preserve"><value>Terminado por debajo de</value></data>
-  <data name="PowerWatch_QuietMinutesLabel" xml:space="preserve"><value>Durante al menos</value></data>
-  <data name="PowerWatch_MinutesUnit" xml:space="preserve"><value>minutos</value></data>
-  <data name="PowerWatch_Hint" xml:space="preserve"><value>Primero espera a que la aplicación supere esa velocidad, y vuelve a empezar si la transferencia se reanuda. En los últimos 60 segundos la ventana reaparece para que puedas cancelar.</value></data>
-  <data name="PowerWatch_StartButton" xml:space="preserve"><value>Empezar a esperar</value></data>
-  <data name="PowerWatch_BadThreshold" xml:space="preserve"><value>Escribe una velocidad entre 1 KB/s y 1 GB/s, como 50 o 2 Mbps.</value></data>
-  <data name="PowerWatch_BadMinutes" xml:space="preserve"><value>Escribe un número entero de minutos entre 1 y 240.</value></data>
-  <data name="PowerWatch_BannerWaiting" xml:space="preserve"><value>{2} cuando termine {0}. Primero tiene que superar {1}.</value></data>
-  <data name="PowerWatch_BannerArmed" xml:space="preserve"><value>{1} cuando termine {0}, tras {2} min por debajo de {3}.</value></data>
-  <data name="PowerWatch_BannerCountdown" xml:space="preserve"><value>Parece que {0} terminó. {1} en {2}.</value></data>
-  <data name="PowerWatch_EditButton" xml:space="preserve"><value>Editar</value></data>
-  <data name="PowerWatch_CancelButton" xml:space="preserve"><value>Cancelar</value></data>
-  <data name="PowerWatch_FinalWarningTitle" xml:space="preserve"><value>Transferencia terminada</value></data>
-  <data name="PowerWatch_FinalWarningBody" xml:space="preserve"><value>Parece que {0} terminó. {1} en {2} si no lo cancelas.</value></data>
-  <data name="PowerWatch_FailedTitle" xml:space="preserve"><value>No se pudo apagar o suspender el PC</value></data>
   <data name="RuleEditor_StartTimeAutomation" xml:space="preserve"><value>Hora de inicio</value></data>
   <data name="RuleEditor_EndTimeAutomation" xml:space="preserve"><value>Hora de fin</value></data>
   <data name="RuleEditor_QuotaPeriodAutomation" xml:space="preserve"><value>Período del límite de datos</value></data>
   <data name="RuleEditor_AddNetworkDisabledHint" xml:space="preserve"><value>El servicio todavía no ha dicho en qué red está este PC.</value></data>
-  <data name="PowerWatch_EditAutomation" xml:space="preserve"><value>Editar acción al terminar</value></data>
-  <data name="PowerWatch_CancelAutomation" xml:space="preserve"><value>Cancelar acción al terminar</value></data>
-  <data name="PowerWatch_CloseWarningTitle" xml:space="preserve"><value>¿Salir antes de que termine la transferencia?</value></data>
-  <data name="PowerWatch_CloseWarningMessage" xml:space="preserve"><value>OpenNetLimit espera a que termine una transferencia para apagar o suspender el PC. Si sales, no lo hará.</value></data>
-  <data name="PowerWatch_MenuDisabledHint" xml:space="preserve"><value>Selecciona una sola aplicación con el servicio conectado.</value></data>
-  <data name="PowerWatch_SleepFailed" xml:space="preserve"><value>Windows no pudo entrar en modo de suspensión.</value></data>
-  <data name="PowerWatch_HibernateFailed" xml:space="preserve"><value>Windows no pudo hibernar (la hibernación puede estar desactivada).</value></data>
-  <data name="PowerWatch_ShutdownStartFailed" xml:space="preserve"><value>No se pudo iniciar el apagado de Windows.</value></data>
-  <data name="PowerWatch_ShutdownExitFailed" xml:space="preserve"><value>Falló el apagado de Windows (código de salida {0}).</value></data>
   <data name="Settings_InvalidServiceResponse" xml:space="preserve"><value>El servicio respondió algo que OpenNetLimit no pudo leer.</value></data>
   <data name="Settings_StartupWriteFailed" xml:space="preserve"><value>No se pudo cambiar si OpenNetLimit se inicia al iniciar sesión.</value></data>
   <data name="Rules_InactiveProfile" xml:space="preserve"><value>Otro perfil</value></data>
@@ -570,7 +535,6 @@
   <data name="SetLimit_UploadAutomationBits" xml:space="preserve"><value>Límite de subida en Kbps</value></data>
   <data name="RuleEditor_NeedThrottleBits" xml:space="preserve"><value>Escribe la velocidad a la que reducirla, mayor que 0: un número entero de Kbps, como 1500, o una velocidad como 2,5 MB/s.</value></data>
   <data name="AlertEditor_NeedThresholdBits" xml:space="preserve"><value>Escribe una velocidad mayor que 0: un número entero de Kbps, como 1500, o una velocidad como 2,5 MB/s.</value></data>
-  <data name="PowerWatch_BadThresholdBits" xml:space="preserve"><value>Escribe una velocidad entre 1 Kbps y 8,5 Gbps, como 400 o 1 MB/s.</value></data>
   <data name="Empty_NotConnected" xml:space="preserve"><value>No hay conexión con el servicio de OpenNetLimit, así que todavía no hay nada que mostrar. Se llenará en cuanto vuelva.</value></data>
   <data name="Edit_NotConnected" xml:space="preserve"><value>No se puede cambiar nada hasta que el servicio de OpenNetLimit esté conectado.</value></data>
   <data name="Metric_Waiting" xml:space="preserve"><value>Esperando al servicio</value></data>
@@ -583,7 +547,7 @@
   <data name="Profile_Created" xml:space="preserve"><value>Se creó el perfil {0} y ahora está activo.</value></data>
   <data name="Profile_Deleted" xml:space="preserve"><value>Se eliminó el perfil {0}. Sus reglas se conservan, pero sin él no se aplican.</value></data>
   <data name="Profile_Restored" xml:space="preserve"><value>Se restauró el perfil {0}.</value></data>
-  <data name="Update_OpenFailed" xml:space="preserve"><value>No se pudo abrir {0}: {1}</value></data>
+  <data name="DriverWarning_OpenFailed" xml:space="preserve"><value>No se pudo abrir {0}: {1}</value></data>
   <data name="ConnLog_CopiedOne" xml:space="preserve"><value>Se copió 1 entrada al portapapeles.</value></data>
   <data name="Choice_HideToTray" xml:space="preserve"><value>Ocultar en la bandeja</value></data>
   <data name="Choice_ExitAnyway" xml:space="preserve"><value>Salir de todos modos</value></data>
@@ -620,10 +584,6 @@
   <data name="Status_NotTheService_Detail" xml:space="preserve"><value>{0} está usando el nombre de conexión del servicio OpenNetLimit, así que no se le envió nada. Ciérralo y, si el servicio está detenido, inícialo desde PowerShell como administrador con: Start-Service OpenNetLimit. Un servicio ejecutado desde el código fuente debe ejecutarse como administrador.</value></data>
   <data name="Status_NotTheService_Program" xml:space="preserve"><value>{0} (proceso {1})</value></data>
   <data name="Status_NotTheService_Unnamed" xml:space="preserve"><value>Otro programa</value></data>
-  <data name="Settings_VirusTotalKeySaved" xml:space="preserve"><value>Clave guardada</value></data>
-  <data name="Settings_VirusTotalKeySavedOff" xml:space="preserve"><value>Clave guardada, consultas desactivadas</value></data>
-  <data name="Settings_VirusTotalKeyInEnvironment" xml:space="preserve"><value>Clave en una variable de entorno, donde cualquier cuenta de este PC puede leerla. Guárdala con: onl virustotal-key set</value></data>
-  <data name="Settings_VirusTotalNoKey" xml:space="preserve"><value>Ninguna clave guardada</value></data>
   <data name="RuleEditor_ResetDayLabel" xml:space="preserve"><value>Se reinicia el día</value></data>
   <data name="RuleEditor_ResetDayShortMonth" xml:space="preserve"><value>o el último día de un mes más corto</value></data>
   <data name="RuleEditor_ResetDaySummary" xml:space="preserve"><value>se reinicia el día {0}</value></data>
@@ -681,18 +641,6 @@
   <data name="Process_CountHint" xml:space="preserve"><value>{0} procesos. Abre la fila para ver cada uno.</value></data>
   <data name="Processes_Column" xml:space="preserve"><value>Proceso</value></data>
   <data name="Processes_Automation" xml:space="preserve"><value>Procesos de esta app</value></data>
-  <data name="Update_Install" xml:space="preserve"><value>Actualizar</value></data>
-  <data name="Update_Install_Tooltip" xml:space="preserve"><value>Descarga el instalador de GitHub, lo comprueba con el SHA-256 que GitHub tiene de él y lo abre. Windows pide permisos de administrador.</value></data>
-  <data name="Update_Downloading" xml:space="preserve"><value>Descargando {0} %</value></data>
-  <data name="Update_Working" xml:space="preserve"><value>Descargando la actualización de GitHub…</value></data>
-  <data name="Update_Started" xml:space="preserve"><value>El instalador de la versión {0} está abierto. Sigue sus pasos para terminar la actualización.</value></data>
-  <data name="Update_NotStarted" xml:space="preserve"><value>El instalador necesita permisos de administrador, así que no se abrió. No se cambió nada.</value></data>
-  <data name="Update_TurnedOff" xml:space="preserve"><value>Las actualizaciones están desactivadas en este PC. No se descargó nada.</value></data>
-  <data name="Update_NotNewer" xml:space="preserve"><value>La última versión en GitHub es {0}, que no es más nueva que la {1} que tienes. No se descargó nada.</value></data>
-  <data name="Update_NoCheckedSetup" xml:space="preserve"><value>La versión no incluye {0} con un SHA-256 para comprobarlo. No se descargó nada.</value></data>
-  <data name="Update_OtherAddress" xml:space="preserve"><value>GitHub apuntó a una dirección ajena a las versiones de este proyecto, así que no se instaló nada: {0}</value></data>
-  <data name="Update_Mismatch" xml:space="preserve"><value>El SHA-256 de la descarga no es el que GitHub tiene. Se eliminó y no se instaló nada.</value></data>
-  <data name="Update_Failed" xml:space="preserve"><value>La actualización no funcionó y no se cambió nada: {0}</value></data>
   <data name="Row_OverLimit" xml:space="preserve"><value>Por encima de su límite: {0}</value></data>
   <data name="Row_OverLimitHint" xml:space="preserve"><value>Lleva al menos 10 segundos moviendo datos un 25 % por encima de su límite o más, así que el límite no se cumple. Para avisar del fallo, guarda un archivo de diagnóstico con el botón de la parte inferior de la ventana.</value></data>
   <data name="Connections_Close" xml:space="preserve"><value>Cerrar</value></data>
@@ -807,8 +755,6 @@
   <data name="Caution_TurnOff_SmartByte" xml:space="preserve"><value>desactívalo en la app SmartByte, o desinstala SmartByte en Aplicaciones, dentro de Configuración de Windows</value></data>
   <data name="Caution_TurnOff_LenovoVantage" xml:space="preserve"><value>desactiva Network Boost en Lenovo Vantage, si tu PC lo tiene</value></data>
   <data name="Caution_TurnOff_cFosSpeed" xml:space="preserve"><value>desactiva el control de tráfico desde el icono de cFosSpeed junto al reloj</value></data>
-  <data name="Caution_VirusTotalKeyReadable" xml:space="preserve"><value>Cualquier cuenta de este PC puede leer la clave de VirusTotal en {0}. Guarda la clave con "onl virustotal-key set" en un terminal de administrador, luego quita la variable y reinicia el servicio.</value></data>
-  <data name="Caution_VirusTotalKeyReadableSaved" xml:space="preserve"><value>Cualquier cuenta de este PC puede leer la clave de VirusTotal en {0}. El servicio usa la clave guardada e ignora esta, así que quita la variable.</value></data>
   <data name="ConnLog_RuleAskMode" xml:space="preserve"><value>Modo de pregunta</value></data>
   <data name="DiagnoseWarning_Accounts" xml:space="preserve"><value>No se pudieron leer los nombres de las cuentas de este PC, así que búscalos en los archivos antes de compartirlos: {0}</value></data>
   <data name="DiagnoseWarning_WindowsBuild" xml:space="preserve"><value>No se pudo leer la compilación de Windows: {0}</value></data>
@@ -844,9 +790,6 @@
   <data name="Profile_MenuAutomation" xml:space="preserve"><value>Opciones de perfil</value></data>
   <data name="Settings_Theme" xml:space="preserve"><value>Tema</value></data>
   <data name="Settings_Language" xml:space="preserve"><value>Idioma</value></data>
-  <data name="Settings_SectionUpdates" xml:space="preserve"><value>Actualizaciones</value></data>
-  <data name="Settings_UpdatesCheck" xml:space="preserve"><value>Buscar versiones nuevas</value></data>
-  <data name="Settings_UpdatesManaged" xml:space="preserve"><value>Tu organización decide si se buscan versiones nuevas, así que no se puede cambiar aquí.</value></data>
   <data name="Settings_SectionsAutomation" xml:space="preserve"><value>Secciones de la configuración</value></data>
   <data name="Setup_CheckAdminYes" xml:space="preserve"><value>Esta ventana los tiene.</value></data>
   <data name="Setup_CheckAdminNo" xml:space="preserve"><value>No en esta ventana, así que para cambiar límites tendrás que reiniciar como administrador.</value></data>
@@ -875,4 +818,28 @@
   <data name="StartType_FixHint" xml:space="preserve"><value>Configura el servicio de OpenNetLimit para que vuelva a iniciarse con Windows. Antes, Windows pide permisos de administrador.</value></data>
   <data name="StartType_Fixed" xml:space="preserve"><value>El servicio volverá a iniciarse con Windows.</value></data>
   <data name="StartType_FixFailed" xml:space="preserve"><value>No cambió cómo se inicia el servicio. Windows dice: {0}</value></data>
+  <data name="AlertEditor_Duration" xml:space="preserve"><value>Duración (s)</value></data>
+  <data name="AlertEditor_DurationHint" xml:space="preserve"><value>0 = inmediato. Se comprueba cada 5 s. Las alertas sostenidas agrupan los procesos de la misma aplicación.</value></data>
+  <data name="AlertEditor_BadDuration" xml:space="preserve"><value>Introduce un número entero de segundos entre 0 y 86400.</value></data>
+  <data name="Alerts_Sustained" xml:space="preserve"><value>{0} durante {1} s</value></data>
+  <data name="Alert_SustainedNotice" xml:space="preserve"><value>{0}: {1} {2}; umbral alcanzado durante {3} s.</value></data>
+  <data name="Mode_MonitorOnly" xml:space="preserve"><value>Solo supervisión</value></data>
+  <data name="Mode_MonitorHint" xml:space="preserve"><value>Solo supervisión ETW. Inicia el servicio sin --monitor-only para aplicar límites.</value></data>
+  <data name="History_CustomRange" xml:space="preserve"><value>Fechas (UTC, incluidas)</value></data>
+  <data name="History_StartDate" xml:space="preserve"><value>Primer día (UTC)</value></data>
+  <data name="History_EndDate" xml:space="preserve"><value>Último día (UTC, incluido)</value></data>
+  <data name="History_PeriodHint" xml:space="preserve"><value>24 horas incluye la hora en curso y las 23 anteriores, en hora local. Los días y meses siguen el horario UTC e incluyen hoy. El intervalo incluye ambas fechas.</value></data>
+  <data name="History_InvalidRange" xml:space="preserve"><value>Elige ambas fechas. La fecha final no puede ser anterior a la inicial.</value></data>
+  <data name="History_ProgramInfo" xml:space="preserve"><value>Proveedor y firma</value></data>
+  <data name="History_SignatureHint" xml:space="preserve"><value>El proveedor figura en el archivo actual. Windows verifica la firma digital integrada sin conexión, sin comprobar revocaciones ni firmas de catálogo.</value></data>
+  <data name="History_Signed" xml:space="preserve"><value>Verificada sin conexión</value></data>
+  <data name="History_NoSignature" xml:space="preserve"><value>Sin firma integrada</value></data>
+  <data name="History_Unverified" xml:space="preserve"><value>Sin verificar</value></data>
+  <data name="History_NoPath" xml:space="preserve"><value>Ruta no registrada</value></data>
+  <data name="History_Checking" xml:space="preserve"><value>Comprobando…</value></data>
+  <data name="History_FilePresent" xml:space="preserve"><value>Presente</value></data>
+  <data name="History_FileMissing" xml:space="preserve"><value>No se encontró</value></data>
+  <data name="History_FileUnavailable" xml:space="preserve"><value>No disponible</value></data>
+  <data name="History_LimitPath" xml:space="preserve"><value>Establecer un límite para {0}</value></data>
+  <data name="Setup_MonitorOnly" xml:space="preserve"><value>Solo supervisión (ETW): sin WinDivert, límites ni bloqueos</value></data>
 </root>

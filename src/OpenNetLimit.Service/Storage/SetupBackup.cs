@@ -8,7 +8,7 @@ using OpenNetLimit.Engine.Rules;
 namespace OpenNetLimit.Service.Storage;
 
 /// <summary>
-/// The whole setup in one file. Keys, webhook addresses and history have no place in it, so a
+/// The whole setup in one file. Keys and history have no place in it, so a
 /// backup can be kept or passed on without giving those away. A section a file leaves out stays
 /// as it is when the file is restored.
 /// </summary>

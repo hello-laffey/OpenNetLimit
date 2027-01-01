@@ -2,7 +2,6 @@ using System.Buffers;
 using System.ComponentModel;
 using System.Globalization;
 using System.Net;
-using System.Net.Sockets;
 using System.Text;
 using OpenNetLimit.Core.IPC;
 
@@ -11,63 +10,52 @@ namespace OpenNetLimit.Service.API;
 public sealed class RestApiServer : BackgroundService
 {
     private const long MaxBodyBytes = 1024 * 1024;
-    private const string LoopbackClient = "loopback";
     private static readonly TimeSpan BodyReadTimeout = TimeSpan.FromSeconds(30);
 
     /// <summary>How long Windows waits for a request's headers before dropping the connection.</summary>
     private static readonly TimeSpan HeaderWait = TimeSpan.FromSeconds(30);
 
-    /// <summary>How often a full client table is searched for quiet clients, at most.</summary>
-    private static readonly TimeSpan FullTableScanEvery = TimeSpan.FromSeconds(1);
-
-    /// <summary>
-    /// A client quiet this long is forgotten. Its wrong-key budget has filled back up long before,
-    /// so forgetting it gives back nothing it hadn't earned.
-    /// </summary>
-    internal static readonly TimeSpan IdleClient = TimeSpan.FromMinutes(10);
-
-    private static readonly TimeSpan PruneEvery = TimeSpan.FromMinutes(1);
-
     private readonly RestApiRouter _router;
     private readonly RestApiOptions _options;
     private readonly RestApiSwitch _switch;
     private readonly ILogger<RestApiServer> _logger;
-    private readonly Func<RestClientLimits> _newClientLimits;
-    private readonly Func<long> _tickMs;
-    private readonly TimeSpan? _refillEvery;
-    private readonly object _clientsLock = new();
-    private readonly Dictionary<string, RestClientLimits> _clients = [];
-    private Timer? _refillTimer;
-    private long _lastPruneMs;
-    private long _nextFullTableScanMs;
-    private bool _disposed;
+    private readonly object _limitsLock = new();
+    private RestClientLimits? _limits;
+    private readonly HashSet<string> _hosts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _origins = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// The most clients tracked at once. Past it a new one is turned away until a tracked one
-    /// goes quiet, the PC's own programs excepted. Forgetting a busy client to make room handed
-    /// it a fresh wrong-key budget, so a guesser cycling addresses never ran out of tries.
-    /// </summary>
-    internal int MaxClients { get; init; } = 4096;
-
-    public RestApiServer(RestApiRouter router, RestApiOptions options, ILogger<RestApiServer> logger, RestApiSwitch? apiSwitch = null)
-        : this(router, options, logger, () => new RestClientLimits(), () => Environment.TickCount64,
-            RestClientLimits.RefillPeriod, apiSwitch)
-    {
-    }
-
-    /// <param name="refillEvery">How often a timer refills every client, null for none (tests call <see cref="RefillAll"/>).</param>
-    /// <param name="apiSwitch">Whether it's turned on; on for good when null.</param>
-    internal RestApiServer(RestApiRouter router, RestApiOptions options, ILogger<RestApiServer> logger,
-        Func<RestClientLimits> newClientLimits, Func<long> tickMs, TimeSpan? refillEvery, RestApiSwitch? apiSwitch = null)
+    public RestApiServer(RestApiRouter router, RestApiOptions options, ILogger<RestApiServer> logger, RestApiSwitch apiSwitch)
     {
         _router = router;
         _options = options;
-        _switch = apiSwitch ?? new RestApiSwitch(Path.Combine(Path.GetTempPath(), $"onl-api-on-{Guid.NewGuid():N}"), offByEnvironment: false);
+        _switch = apiSwitch;
         _logger = logger;
-        _newClientLimits = newClientLimits;
-        _tickMs = tickMs;
-        _refillEvery = refillEvery;
-        _lastPruneMs = tickMs();
+        foreach (var url in options.Urls)
+        {
+            var uri = new Uri(url);
+            AddHost(uri, uri.Host);
+            AddHost(uri, "127.0.0.1");
+            AddHost(uri, "localhost");
+            AddHost(uri, "[::1]");
+        }
+    }
+
+    internal RestApiServer(RestApiRouter router, RestApiOptions options, ILogger<RestApiServer> logger,
+        RestApiSwitch apiSwitch, RestClientLimits limits) : this(router, options, logger, apiSwitch)
+    {
+        _limits = limits;
+    }
+
+    private void AddHost(Uri uri, string host)
+    {
+        var authority = $"{host}:{uri.Port}";
+        _hosts.Add(authority);
+        _origins.Add($"{uri.Scheme}://{authority}");
+        if (uri.IsDefaultPort)
+        {
+            _hosts.Add(host);
+            _origins.Add($"{uri.Scheme}://{host}");
+        }
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -75,15 +63,11 @@ public sealed class RestApiServer : BackgroundService
         if (EnvironmentKeyWarning(_options) is { } environmentKey)
             _logger.LogWarning("{Warning}", environmentKey);
 
-        if (!_options.Enabled)
+        if (_switch.OffByEnvironment)
         {
             _logger.LogInformation("REST API disabled by OPENNETLIMIT_API_DISABLED");
             return;
         }
-
-        // Before listening, and kept while the service is stopped or the API is off, so nobody
-        // else can listen there.
-        ReserveAddresses();
 
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -98,7 +82,11 @@ public sealed class RestApiServer : BackgroundService
                 return;
             }
             using var listening = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, _switch.WhileOn);
+            if (listening.IsCancellationRequested)
+                continue;
+            ReserveAddresses();
             await ListenAsync(listening.Token);
+            ReleaseLimits();
             // One that couldn't start tries again once it's turned off and on.
             try
             {
@@ -114,18 +102,15 @@ public sealed class RestApiServer : BackgroundService
     private async Task ListenAsync(CancellationToken stoppingToken)
     {
         using var listener = new HttpListener();
-        foreach (var url in _options.Urls)
-            listener.Prefixes.Add(url);
-
         try
         {
+            foreach (var url in _options.Urls)
+                listener.Prefixes.Add(url);
+            if (stoppingToken.IsCancellationRequested)
+                return;
             listener.Start();
             SetTimeouts(listener);
             _logger.LogInformation("REST API listening on {Urls}", string.Join(", ", _options.Urls));
-            if (_options.RemoteEnabled)
-                _logger.LogWarning("Remote REST API is enabled; requests must include X-OpenNetLimit-Key");
-            if (PlainHttpWarning(_options.Urls) is { } plainHttp)
-                _logger.LogWarning("{Warning}", plainHttp);
 
             using var stopRegistration = stoppingToken.Register(() =>
             {
@@ -201,7 +186,8 @@ public sealed class RestApiServer : BackgroundService
         {
             var request = context.Request;
             // The raw header: request.Url and UserHostName fill a missing Host in with the address.
-            if (!NamesThisApi(_options.Urls, request.Headers["Host"], request.Headers["Origin"], IsLoopback(context)))
+            if (!IsLoopback(request.RemoteEndPoint?.Address) || !IsLoopback(request.LocalEndPoint?.Address)
+                || !NamesThisApi(request.Headers["Host"], request.Headers["Origin"]))
             {
                 result = Misdirected;
             }
@@ -212,10 +198,9 @@ public sealed class RestApiServer : BackgroundService
                     request.Url?.AbsolutePath ?? "/",
                     request.Url?.Query ?? string.Empty,
                     string.Empty,
-                    IsLoopback(context),
+                    true,
                     GetApiKey(request));
-                result = await HandleAsync(ClientKey(request.RemoteEndPoint?.Address), head,
-                    () => ReadBodyAsync(request, ct), ct);
+                result = await HandleAsync(head, () => ReadBodyAsync(request, ct), ct);
             }
         }
         catch (BodyTooLargeException)
@@ -261,37 +246,29 @@ public sealed class RestApiServer : BackgroundService
     }
 
     /// <summary>
-    /// Answers one request from <paramref name="client"/> within its limits. The key is checked from
-    /// the headers first, so a wrong one costs its try before the request waits or sends anything
-    /// more. The body is read last, and only for a change, which needs the right key to get there.
-    /// <para>
-    /// Once a client's tries are spent, one on another PC is refused with any key. This PC's programs
-    /// all count as one client, so that would let any of them keep the right key out by sending wrong
-    /// ones. Here the right key still works and only wrong ones are refused. That tells a guesser
-    /// which keys are wrong, so every answer to a key waits for its turn, the right one's too:
-    /// guesses get no further than <see cref="RestClientLimits.RequestsPerSecond"/> a second however
-    /// many are sent, hopeless against a key of <see cref="ApiKeySettings.MinimumLength"/> characters.
-    /// </para>
+    /// Every program on this PC shares one limit, regardless of its loopback address. A wrong key
+    /// spends its try before the body is read. A caller cannot lock out the owner's correct key by
+    /// supplying wrong ones, but every answer waits its turn to keep guesses rate limited.
     /// </summary>
-    internal async Task<RestApiResponse> HandleAsync(string client, RestApiRequest head,
-        Func<Task<string>> readBody, CancellationToken ct)
+    internal async Task<RestApiResponse> HandleAsync(RestApiRequest head, Func<Task<string>> readBody, CancellationToken ct)
     {
-        if (LimitsFor(client) is not { } limits)
-            return RestApiResponse.Error(429, "too many clients right now, try again in a minute",
-                RestApiRouter.JsonOptions) with { RetryAfterSeconds = 60 };
         var refused = _router.Authorize(head);
-        bool wrongKey = refused is { StatusCode: 401 };
-        if (!string.IsNullOrWhiteSpace(head.ApiKey)
-            && !(wrongKey ? limits.TrySpendWrongKey() : limits.CanTryAKey))
+        if (refused is not null && !head.IsLoopback)
+            return refused;
+
+        RestClientLimits limits;
+        lock (_limitsLock)
+        {
+            ct.ThrowIfCancellationRequested();
+            limits = _limits ??= new RestClientLimits();
+        }
+
+        if (refused is { StatusCode: 401 } && !string.IsNullOrWhiteSpace(head.ApiKey) && !limits.TrySpendWrongKey())
         {
             var seconds = (int)Math.Max(1, Math.Ceiling(limits.UntilNextTry.TotalSeconds));
-            var tooManyWrong = RestApiResponse.Error(429,
+            refused = RestApiResponse.Error(429,
                 $"too many wrong api keys, try again in {seconds} seconds", RestApiRouter.JsonOptions)
                 with { RetryAfterSeconds = seconds };
-            if (!head.IsLoopback)
-                return tooManyWrong;
-            if (wrongKey)
-                refused = tooManyWrong;
         }
 
         using var turn = await limits.WaitTurnAsync(ct);
@@ -315,62 +292,10 @@ public sealed class RestApiServer : BackgroundService
     /// <summary>The answer to a request for another host: 421 Misdirected Request, with no body.</summary>
     private static readonly RestApiResponse Misdirected = new(421, string.Empty, string.Empty);
 
-    private static readonly string[] LoopbackNames = ["127.0.0.1", "localhost", "[::1]"];
-
-    /// <summary>
-    /// Whether a request names this API in its Host, and in its Origin when it sends one. Windows
-    /// hands the API every request that reaches its address whatever the Host says, and loopback
-    /// reads need no key, so a web page whose name was pointed at 127.0.0.1 could read them all.
-    /// The names are the loopback ones and the host of each prefix, with that prefix's port.
-    /// Through a wildcard prefix (<c>+</c> or <c>*</c>) a request from another PC may name the PC
-    /// any way, since every such request needs the key.
-    /// </summary>
-    internal static bool NamesThisApi(IReadOnlyList<string> urls, string? host, string? origin, bool isLoopback)
-    {
-        if (string.IsNullOrWhiteSpace(host))
-            return false;
-        var hosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var origins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var url in urls)
-        {
-            var named = url.Replace("://+:", "://localhost:", StringComparison.Ordinal)
-                .Replace("://*:", "://localhost:", StringComparison.Ordinal);
-            if (!Uri.TryCreate(named, UriKind.Absolute, out var uri))
-                continue;
-            bool wildcard = !named.Equals(url, StringComparison.Ordinal);
-            var authorities = new List<string>();
-            foreach (var name in wildcard ? LoopbackNames : [.. LoopbackNames, uri.Host])
-            {
-                authorities.Add($"{name}:{uri.Port}");
-                // Browsers and HttpClient leave the scheme's own port out.
-                if (uri.IsDefaultPort)
-                    authorities.Add(name);
-            }
-            if (wildcard && !isLoopback)
-                authorities.Add(host);
-            foreach (var authority in authorities)
-            {
-                hosts.Add(authority);
-                origins.Add($"{uri.Scheme}://{authority}");
-            }
-        }
-        return hosts.Contains(host) && (origin is null || origins.Contains(origin));
-    }
-
-    /// <summary>
-    /// What to warn about when the API listens on plain http beyond this PC, where the key and
-    /// every reply cross the network unencrypted. Null when it doesn't.
-    /// </summary>
-    internal static string? PlainHttpWarning(IReadOnlyList<string> urls)
-    {
-        var plain = urls.Where(url => url.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-            && !RestApiOptions.IsLoopbackPrefix(url)).ToList();
-        if (plain.Count == 0)
-            return null;
-        return $"The REST API listens on plain http beyond this PC ({string.Join(", ", plain)}), so the API key and every reply "
-            + "cross the network unencrypted. Use an https:// prefix with a certificate bound through netsh, or keep the API on "
-            + "this PC alone and reach it through an SSH tunnel. docs/automation-api.md shows both.";
-    }
+    // Windows may deliver requests for any Host at this address. Requiring our own names also
+    // prevents a web page whose DNS entry was rebound to loopback from reading local data.
+    internal bool NamesThisApi(string? host, string? origin) =>
+        host is not null && _hosts.Contains(host) && (origin is null || _origins.Contains(origin));
 
     /// <summary>
     /// What to warn about when OPENNETLIMIT_API_KEY sits in the service's environment, which every
@@ -391,85 +316,13 @@ public sealed class RestApiServer : BackgroundService
             + "uses the key saved with `onl api-key set` and ignores this one, so remove the variable.";
     }
 
-    /// <summary>
-    /// Who a request counts against. Every loopback address is one client, since a program on the
-    /// PC can send from 127.0.0.2 as easily as from 127.0.0.1, and an IPv6 address counts by its
-    /// /64, which one machine usually has to itself.
-    /// </summary>
-    internal static string ClientKey(IPAddress? address)
+    private void ReleaseLimits()
     {
-        if (address is null)
-            return "unknown";
-        if (address.IsIPv4MappedToIPv6)
-            address = address.MapToIPv4();
-        if (IPAddress.IsLoopback(address))
-            return LoopbackClient;
-        if (address.AddressFamily != AddressFamily.InterNetworkV6)
-            return address.ToString();
-        var bytes = address.GetAddressBytes();
-        Array.Clear(bytes, 8, 8);
-        return new IPAddress(bytes) + "/64";
-    }
-
-    /// <summary>
-    /// The limits <paramref name="client"/> counts against, or null when the table is full of
-    /// clients that aren't quiet yet. Only a quiet one is forgotten to make room (its wrong-key
-    /// budget is full again by then), and the full table is searched at most once a second, so
-    /// a flood of new addresses can't keep the lock busy. The PC's own programs always get in.
-    /// </summary>
-    private RestClientLimits? LimitsFor(string client)
-    {
-        lock (_clientsLock)
+        lock (_limitsLock)
         {
-            long now = _tickMs();
-            if (!_clients.TryGetValue(client, out var limits))
-            {
-                if (_clients.Count >= MaxClients && client != LoopbackClient)
-                {
-                    if (now >= _nextFullTableScanMs)
-                    {
-                        _nextFullTableScanMs = now + (long)FullTableScanEvery.TotalMilliseconds;
-                        foreach (var (idleKey, idle) in _clients.Where(c => now - c.Value.LastRequestMs >= IdleClient.TotalMilliseconds).ToList())
-                        {
-                            _clients.Remove(idleKey);
-                            idle.Dispose();
-                        }
-                    }
-                    if (_clients.Count >= MaxClients)
-                        return null;
-                }
-                _clients[client] = limits = _newClientLimits();
-            }
-            limits.LastRequestMs = now;
-            if (_refillEvery is { } every && !_disposed)
-                _refillTimer ??= new Timer(_ => RefillAll(), null, every, every);
-            return limits;
+            _limits?.Dispose();
+            _limits = null;
         }
-    }
-
-    /// <summary>
-    /// Refills every client's requests, and forgets the ones that have been quiet a while. Both
-    /// happen under the lock that hands clients out, so a request never gets one being forgotten.
-    /// </summary>
-    internal void RefillAll()
-    {
-        RestClientLimits[] clients;
-        lock (_clientsLock)
-        {
-            long now = _tickMs();
-            if (now - _lastPruneMs >= PruneEvery.TotalMilliseconds)
-            {
-                _lastPruneMs = now;
-                foreach (var (client, idle) in _clients.Where(c => now - c.Value.LastRequestMs >= IdleClient.TotalMilliseconds).ToList())
-                {
-                    _clients.Remove(client);
-                    idle.Dispose();
-                }
-            }
-            clients = [.. _clients.Values];
-        }
-        foreach (var limits in clients)
-            limits.RefillRequests();
     }
 
     private static async Task<string> ReadBodyAsync(HttpListenerRequest request, CancellationToken ct)
@@ -555,9 +408,6 @@ public sealed class RestApiServer : BackgroundService
     internal static bool IsLoopback(IPAddress? address) =>
         address is not null && IPAddress.IsLoopback(address);
 
-    private static bool IsLoopback(HttpListenerContext context) =>
-        IsLoopback(context.Request.RemoteEndPoint?.Address);
-
     private static string? GetApiKey(HttpListenerRequest request)
     {
         var header = request.Headers["X-OpenNetLimit-Key"];
@@ -574,16 +424,8 @@ public sealed class RestApiServer : BackgroundService
 
     public override void Dispose()
     {
-        lock (_clientsLock)
-        {
-            _disposed = true;
-            _refillTimer?.Dispose();
-            _refillTimer = null;
-            foreach (var limits in _clients.Values)
-                limits.Dispose();
-            _clients.Clear();
-        }
         base.Dispose();
+        ReleaseLimits();
     }
 
     private sealed class BodyTooLargeException : Exception;

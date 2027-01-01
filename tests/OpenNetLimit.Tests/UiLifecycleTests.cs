@@ -64,9 +64,9 @@ public sealed class UiLifecycleTests : IDisposable
     [Fact]
     public void BuildElevationStartInfo_PassesItsArgumentsOnWhole()
     {
-        var psi = UiPreferences.BuildElevationStartInfo(@"C:\Apps\OpenNetLimit.UI.exe", ["--power-watch", "Sleep|65536|180|armed|My game"]);
+        var psi = UiPreferences.BuildElevationStartInfo(@"C:\Apps\OpenNetLimit.UI.exe", ["--settings-from", @"C:\Users\My Account\Settings"]);
 
-        Assert.Equal(["--power-watch", "Sleep|65536|180|armed|My game"], psi!.ArgumentList);
+        Assert.Equal(["--settings-from", @"C:\Users\My Account\Settings"], psi!.ArgumentList);
     }
 
     [Fact]
@@ -130,7 +130,7 @@ public sealed class UiLifecycleTests : IDisposable
         var admin = Path.Combine(_tempDir, "hidden admin");
         Directory.CreateDirectory(user);
         foreach (var (name, text) in new[] { ("culture.txt", "es"), ("theme.txt", "Light"), ("setup-complete", ""),
-                     ("ui-preferences.json", """{"closeToTray":true}"""), ("update-check.json", "{}") })
+                     ("ui-preferences.json", """{"closeToTray":true}"""), ("unrelated.json", "{}") })
             File.WriteAllText(Path.Combine(user, name), text);
         File.WriteAllBytes(Path.Combine(user, "theme.txt"), new byte[SettingsCarry.MaxFileBytes + 1]);
         var sid = new System.Security.Principal.SecurityIdentifier("S-1-5-21-1-2-3-1001");
@@ -142,7 +142,7 @@ public sealed class UiLifecycleTests : IDisposable
         var carry = Assert.IsType<SettingsCarry>(SettingsCarry.FromArguments(args));
         Assert.Equal(3, carry.CopyInto(admin));
 
-        // The look and the first-run mark, not the update check's state nor a file far too big.
+        // The look and the first-run mark, not unrelated files or a file far too big.
         Assert.Equal(["culture.txt", "setup-complete", "ui-preferences.json"],
             Directory.GetFiles(admin).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal).ToArray());
         Assert.Equal("es", File.ReadAllText(Path.Combine(admin, "culture.txt")));

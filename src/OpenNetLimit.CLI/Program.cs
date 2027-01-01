@@ -65,9 +65,7 @@ public static class Program
                 "history" => await HandleHistory(args[1..]),
                 "api-key" => await ApiKeyCommand.RunAsync(args[1..], ApiKeyCommand.Terminal.FromConsole(), SendPipeAsync),
                 "api" => await ApiKeyCommand.RunSwitchAsync(args[1..], Console.Out, Console.Error, SendPipeAsync),
-                "virustotal-key" => await ApiKeyCommand.RunAsync(ApiKeyCommand.VirusTotal, args[1..], ApiKeyCommand.Terminal.FromConsole(), SendPipeAsync),
                 "data" => await DataCommand.RunAsync(args[1..], DataCommand.Target.ThisPc(), Console.Out, Console.Error, SendPipeAsync),
-                "update" => await UpdateCommand.RunAsync(args[1..]),
                 "help" or "--help" or "-h" => PrintUsage(),
                 _ => NoSuchCommand(args[0])
             };
@@ -126,9 +124,12 @@ public static class Program
             return DefaultBaseUrl;
         var url = configured.Trim().TrimEnd('/');
         if (Uri.TryCreate(url, UriKind.Absolute, out var uri)
-            && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
-            return url;
-        error.WriteLine($"Error: OPENNETLIMIT_API_URL is '{configured}', which isn't an address like {DefaultBaseUrl}");
+            && uri.Scheme is "http" or "https" && uri.UserInfo.Length == 0 && uri.Port != 0
+            && (uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+                || (System.Net.IPAddress.TryParse(uri.Host.Trim('[', ']'), out var address) && System.Net.IPAddress.IsLoopback(address)))
+            && uri.PathAndQuery == "/" && uri.Fragment.Length == 0)
+            return uri.GetLeftPart(UriPartial.Authority);
+        error.WriteLine($"Error: OPENNETLIMIT_API_URL must be a local address like {DefaultBaseUrl}");
         return null;
     }
 
@@ -141,9 +142,8 @@ public static class Program
         NotePlannedDriverBlock(body, Console.Error);
         NoteMeteredByUser(body, Console.Error);
         NotePausedUntil(body, Console.Error);
-        // The services looked through are this PC's, so a status read from another PC gets no such note.
-        if (!LocalPipeTransport.IsThisPc(BaseUrl))
-            return 0;
+        if (TryParseStatus(body, TextWriter.Null, out var status) && IsTrue(status, "monitorOnly"))
+            Console.Error.WriteLine("Monitor only (ETW): limits and blocking are inactive.");
         NoteStartType(ServiceStartValue.Read("OpenNetLimit"), Console.Error);
         try
         {
@@ -213,7 +213,8 @@ public static class Program
         var dataDir = DiagnoseBundle.ServiceDataFolder;
 
         using var client = CreateClient();
-        client.Timeout = TimeSpan.FromSeconds(5);
+        if (client is not null)
+            client.Timeout = TimeSpan.FromSeconds(5);
 
         var result = await DiagnoseBundle.CreateAsync(
             outputPath,
@@ -891,11 +892,6 @@ public static class Program
     /// </summary>
     private static async Task<int> CheckRoundTrip()
     {
-        if (!LocalPipeTransport.IsThisPc(BaseUrl))
-        {
-            Console.Error.WriteLine("Error: this measures the PC it runs on, so run it on the PC with the service.");
-            return 1;
-        }
         var check = new RoundTripCheck(RoundTripCheck.PingServerAsync, async _ =>
         {
             var (succeeded, body) = await SendWithPipeFallbackAsync(HttpMethod.Get, "/api/v1/snapshot", null);
@@ -1114,9 +1110,9 @@ public static class Program
         var rest = args[1..];
         var options = period switch
         {
-            "top" => CommandOptions.Parse(rest, error, valued: ["--days", "--limit"]),
-            "hourly" => CommandOptions.Parse(rest, error, valued: ["--process", "--hours"], switches: ["--csv"]),
-            "daily" => CommandOptions.Parse(rest, error, valued: ["--process", "--days"], switches: ["--csv"]),
+            "top" => CommandOptions.Parse(rest, error, valued: ["--days", "--limit", "--from", "--to"]),
+            "hourly" => CommandOptions.Parse(rest, error, valued: ["--process", "--path", "--hours"], switches: ["--csv"]),
+            "daily" => CommandOptions.Parse(rest, error, valued: ["--process", "--path", "--days", "--from", "--to"], switches: ["--csv"]),
             _ => null
         };
         if (options is null)
@@ -1135,15 +1131,33 @@ public static class Program
             }
         }
 
-        // App names can hold spaces or '&', so they go into the query string escaped.
-        var process = Uri.EscapeDataString(options.Value("--process") ?? "");
-        var csv = options.Has("--csv") ? "&format=csv" : "";
-        return period switch
+        var from = options.Value("--from");
+        var to = options.Value("--to");
+        string span;
+        if (from is not null || to is not null)
         {
-            "top" => $"/api/v1/stats/top?days={options.Value("--days") ?? "7"}&limit={options.Value("--limit") ?? "20"}",
-            "hourly" => $"/api/v1/stats/hourly?processName={process}&hours={options.Value("--hours") ?? "24"}{csv}",
-            _ => $"/api/v1/stats/daily?processName={process}&days={options.Value("--days") ?? "30"}{csv}"
-        };
+            if (options.Value("--days") is not null
+                || !DateOnly.TryParseExact(from, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var start)
+                || !DateOnly.TryParseExact(to, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var end)
+                || end < start)
+            {
+                error.WriteLine("Error: use --from yyyy-MM-dd --to yyyy-MM-dd in order, without --days (UTC).");
+                return null;
+            }
+            span = $"from={from}&to={to}";
+        }
+        else
+        {
+            span = period == "hourly" ? $"hours={options.Value("--hours") ?? "24"}"
+                : $"days={options.Value("--days") ?? (period == "top" ? "7" : "30")}";
+        }
+        if (period == "top")
+            return $"/api/v1/stats/top?{span}" + (options.Value("--limit") is { } limit ? $"&limit={limit}" : "");
+
+        var process = Uri.EscapeDataString(options.Value("--process") ?? "");
+        var path = options.Value("--path") is { } file ? $"&processPath={Uri.EscapeDataString(file)}" : "";
+        var csv = options.Has("--csv") ? "&format=csv" : "";
+        return $"/api/v1/stats/{period}?processName={process}{path}&{span}{csv}";
     }
 
     private static async Task<int> HandleGroups(string[] args)
@@ -1549,8 +1563,7 @@ public static class Program
     }
 
     /// <summary>
-    /// REST first; a key refusal (401 or 403) or a service REST can't reach goes over the local
-    /// pipe when that's allowed. What the user can do about a refusal goes to stderr.
+    /// The pipe is the normal transport. An explicit API key opts in to local REST.
     /// </summary>
     private static async Task<(bool Succeeded, string Body)> SendWithPipeFallbackAsync(
         HttpMethod method, string path, string? jsonBody)
@@ -1567,43 +1580,34 @@ public static class Program
     private static Task<(bool Succeeded, string Body)> SendPipeAsync(string command, CancellationToken ct) =>
         LocalPipeTransport.SendCommandAsync(command, ct: ct);
 
-    private static HttpClient CreateClient() =>
-        CreateClient(BaseUrl, ApiKey, EnvHelper.IsEnabled(Environment.GetEnvironmentVariable("OPENNETLIMIT_API_TUNNEL")));
+    private static HttpClient? CreateClient() =>
+        string.IsNullOrWhiteSpace(ApiKey) ? null : CreateClient(BaseUrl, ApiKey);
 
-    /// <summary>
-    /// A client that sends the key with every request. To an address on this PC it sends nothing
-    /// until the connection turns out to lead to the service, unless <paramref name="throughTunnel"/>
-    /// says the port belongs to a tunnel (SSH, say) to another PC's service.
-    /// </summary>
-    /// <param name="requireTheService">Throws when a connection leads somewhere else, the real check when null. Tests pass their own.</param>
-    internal static HttpClient CreateClient(string baseUrl, string? apiKey, bool throughTunnel,
+    internal static HttpClient CreateClient(string baseUrl, string? apiKey,
         Action<Socket, string>? requireTheService = null)
     {
-        if (apiKey is null)
-            return new HttpClient();
-
-        var handler = new SocketsHttpHandler();
-        if (!throughTunnel && LocalPipeTransport.IsThisPc(baseUrl))
+        var uri = new Uri(baseUrl);
+        var handler = new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false };
+        handler.ConnectCallback = async (connect, ct) =>
         {
-            handler.UseProxy = false;
-            handler.ConnectCallback = async (connect, ct) =>
+            var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
             {
-                var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-                try
-                {
-                    await socket.ConnectAsync(connect.DnsEndPoint, ct);
-                    (requireTheService ?? RequireTheService)(socket, new Uri(baseUrl).Scheme);
-                    return new NetworkStream(socket, ownsSocket: true);
-                }
-                catch
-                {
-                    socket.Dispose();
-                    throw;
-                }
-            };
-        }
+                await socket.ConnectAsync(connect.DnsEndPoint, ct);
+                if (socket.RemoteEndPoint is not System.Net.IPEndPoint remote || !System.Net.IPAddress.IsLoopback(remote.Address))
+                    throw new HttpRequestException("Only the local OpenNetLimit service is supported.");
+                (requireTheService ?? RequireTheService)(socket, uri.Scheme);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
+        };
         var client = new HttpClient(handler);
-        client.DefaultRequestHeaders.Add("X-OpenNetLimit-Key", apiKey);
+        if (!string.IsNullOrWhiteSpace(apiKey))
+            client.DefaultRequestHeaders.Add("X-OpenNetLimit-Key", apiKey);
         return client;
     }
 
@@ -1759,9 +1763,11 @@ public static class Program
                                               bad part stops it before anything changes.
                                               --preview only says what it would replace
 
-              stats top [--days N] [--limit N] Top processes by bandwidth
-              stats hourly [--process <name>] [--hours N] [--csv]  Hourly stats
-              stats daily [--process <name>] [--days N] [--csv]    Daily stats
+              stats top [--days N] [--limit N] All applications by total unless limited
+              stats hourly [--process <name>] [--path <exe>] [--hours N] [--csv]
+              stats daily [--process <name>] [--path <exe>] [--days N] [--csv]
+                                              For daily/top replace --days with
+                                              --from yyyy-MM-dd --to yyyy-MM-dd (inclusive UTC)
 
               groups list                     List rule group names
               groups <name>                   Show rules in a group
@@ -1789,9 +1795,6 @@ public static class Program
               api-key clear                   Remove the saved key
               api on | off                    Turn the REST API on or off, after restarts too.
                                               The app and onl go on over the local pipe
-              virustotal-key set              Save your VirusTotal key the same way, for looking
-                                              programs up by their hash
-              virustotal-key clear            Remove the saved VirusTotal key
 
             A change that's in force but couldn't be saved exits 2 and says why. A restart loses it.
 
@@ -1801,21 +1804,10 @@ public static class Program
                                               API key may be left, since only a running
                                               service can remove that
 
-              update                          Say whether there's a newer version on GitHub
-              update install                  Download its setup from this project's releases,
-                                              check it against GitHub's own SHA-256 and start
-                                              it. Windows asks for administrator rights
-
-            Environment:
-              OPENNETLIMIT_API_URL            REST API base URL (default: http://127.0.0.1:47719)
-              OPENNETLIMIT_API_KEY            API key for mutations and remote access (optional
-                                              when running elevated locally: falls back to the
-                                              local Named Pipe automatically). On this PC it's
-                                              only sent to the service, never to another
-                                              program on its port
-              OPENNETLIMIT_API_TUNNEL=1       The address is a tunnel to another PC, so send the
-                                              key to the program that holds the port here
-              OPENNETLIMIT_NO_UPDATE_CHECK=1  Turns update off, in the app too
+            Environment (optional, REST is off by default):
+              OPENNETLIMIT_API_URL            Local REST endpoint (http://127.0.0.1:47719)
+              OPENNETLIMIT_API_KEY            Key for local REST changes. Without a key the
+                                              CLI uses the local Windows pipe.
             """);
         return 0;
     }

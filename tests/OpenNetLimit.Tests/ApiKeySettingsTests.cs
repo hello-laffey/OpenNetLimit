@@ -2,14 +2,12 @@ using System.Collections.Concurrent;
 using System.IO.Pipes;
 using System.Text;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using OpenNetLimit.CLI;
 using OpenNetLimit.Engine.Monitoring;
 using OpenNetLimit.Engine.Rules;
 using OpenNetLimit.Service.API;
 using OpenNetLimit.Service.Control;
 using OpenNetLimit.Service.IPC;
-using OpenNetLimit.Service.Plugins;
 using Xunit;
 
 namespace OpenNetLimit.Tests;
@@ -23,7 +21,7 @@ public class ApiKeySettingsTests
     public async Task SetApiKey_SavesTheKeyAndTheApiTakesItRightAway()
     {
         var store = new FakeKeyStore();
-        var options = RestApiOptions.Create(null, apiKey: OldKey, remoteRequested: false, disabled: false);
+        var options = RestApiOptions.Create(null, savedKey: OldKey);
         var (server, logger) = CreateServer(options, store);
         var router = CreateRouter(options);
 
@@ -43,7 +41,7 @@ public class ApiKeySettingsTests
     public async Task ClearApiKey_RemovesTheSavedKeyAndTheApiRefusesChangesRightAway()
     {
         var store = new FakeKeyStore { Saved = OldKey };
-        var options = RestApiOptions.Create(null, apiKey: OldKey, remoteRequested: false, disabled: false);
+        var options = RestApiOptions.Create(null, savedKey: OldKey);
         var (server, _) = CreateServer(options, store);
         var router = CreateRouter(options);
 
@@ -58,7 +56,7 @@ public class ApiKeySettingsTests
     public async Task ClearApiKey_GoesBackToTheKeyInTheServiceEnvironment_AsTheNextStartWould()
     {
         var store = new FakeKeyStore { Saved = NewKey };
-        var options = RestApiOptions.Create(null, savedKey: NewKey, environmentKey: OldKey, remoteRequested: false, disabled: false);
+        var options = RestApiOptions.Create(null, savedKey: NewKey, environmentKey: OldKey);
         var (server, _) = CreateServer(options, store);
         var router = CreateRouter(options);
 
@@ -77,7 +75,7 @@ public class ApiKeySettingsTests
     public async Task SetApiKey_TurnsDownAKeyThatWontDo_AndKeepsTheOneInUse(string payload, string why)
     {
         var store = new FakeKeyStore();
-        var options = RestApiOptions.Create(null, apiKey: OldKey, remoteRequested: false, disabled: false);
+        var options = RestApiOptions.Create(null, savedKey: OldKey);
         var (server, _) = CreateServer(options, store);
 
         var reply = await server.ProcessCommandAsync("SET_API_KEY", payload, CancellationToken.None);
@@ -92,7 +90,7 @@ public class ApiKeySettingsTests
     public async Task SetApiKey_ThatCouldntBeSaved_KeepsTheOneInUse()
     {
         var store = new FakeKeyStore { SaveFails = true };
-        var options = RestApiOptions.Create(null, apiKey: OldKey, remoteRequested: false, disabled: false);
+        var options = RestApiOptions.Create(null, savedKey: OldKey);
         var (server, _) = CreateServer(options, store);
 
         var reply = await server.ProcessCommandAsync("SET_API_KEY", $$"""{"key":"{{NewKey}}"}""", CancellationToken.None);
@@ -102,22 +100,22 @@ public class ApiKeySettingsTests
     }
 
     [Fact]
-    public async Task SetApiKey_SaysRemoteAccessWaitsForTheNextStart()
+    public async Task SetApiKey_DoesNotOverrideTheDisabledPolicy()
     {
-        // Remote access was asked for, but there was no key when the service started.
-        var options = RestApiOptions.Create("http://+:47719/", apiKey: null, remoteRequested: true, disabled: false);
+        var options = RestApiOptions.Create(null, savedKey: null, disabled: true);
         var (server, _) = CreateServer(options, new FakeKeyStore());
 
         var reply = await server.ProcessCommandAsync("SET_API_KEY", $$"""{"key":"{{NewKey}}"}""", CancellationToken.None);
 
-        Assert.Contains("Remote access turns on at the next service start", reply);
+        Assert.Contains("OPENNETLIMIT_API_DISABLED", reply);
+        Assert.True(options.OffByEnvironment);
     }
 
     [Fact]
     public async Task SetAndClearApiKey_FromSomeoneWhoIsntAnAdministrator_AreRefused()
     {
         var store = new FakeKeyStore { Saved = OldKey };
-        var options = RestApiOptions.Create(null, apiKey: OldKey, remoteRequested: false, disabled: false);
+        var options = RestApiOptions.Create(null, savedKey: OldKey);
         var pipeName = $"OpenNetLimit-test-{Guid.NewGuid():N}";
         var (server, _) = CreateServer(options, store, pipeName, identifyClient: _ => (@"PC\someone", false));
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -147,7 +145,7 @@ public class ApiKeySettingsTests
     [Fact]
     public void ASavedKey_WinsOverOneInTheServiceEnvironment()
     {
-        var options = RestApiOptions.Create(null, savedKey: NewKey, environmentKey: OldKey, remoteRequested: false, disabled: false);
+        var options = RestApiOptions.Create(null, savedKey: NewKey, environmentKey: OldKey);
 
         Assert.Equal(NewKey, options.ApiKey);
         Assert.False(options.KeyFromEnvironment);
@@ -156,7 +154,7 @@ public class ApiKeySettingsTests
     [Fact]
     public void EnvironmentKeyWarning_PointsAtApiKeySet_WhenTheKeyComesFromTheEnvironment()
     {
-        var options = RestApiOptions.Create(null, savedKey: null, environmentKey: OldKey, remoteRequested: false, disabled: false);
+        var options = RestApiOptions.Create(null, savedKey: null, environmentKey: OldKey);
 
         var warning = RestApiServer.EnvironmentKeyWarning(options);
 
@@ -170,7 +168,7 @@ public class ApiKeySettingsTests
     [Fact]
     public void EnvironmentKeyWarning_SaysToRemoveTheVariable_WhenASavedKeyIsInUse()
     {
-        var options = RestApiOptions.Create(null, savedKey: NewKey, environmentKey: OldKey, remoteRequested: false, disabled: false);
+        var options = RestApiOptions.Create(null, savedKey: NewKey, environmentKey: OldKey);
 
         var warning = RestApiServer.EnvironmentKeyWarning(options);
 
@@ -184,7 +182,7 @@ public class ApiKeySettingsTests
     [InlineData(null, "  ")]
     public void EnvironmentKeyWarning_IsNothingWithoutAKeyInTheEnvironment(string? savedKey, string? environmentKey)
     {
-        var options = RestApiOptions.Create(null, savedKey, environmentKey, remoteRequested: false, disabled: false);
+        var options = RestApiOptions.Create(null, savedKey, environmentKey);
 
         Assert.Null(RestApiServer.EnvironmentKeyWarning(options));
     }
@@ -301,9 +299,7 @@ public class ApiKeySettingsTests
             new RuleEngine(),
             new BandwidthAlertTracker(monitor),
             controlPlane,
-            new RestApiRouterTests.StubVerifier(),
-            new RestApiRouterTests.StubGeoIpResolver(),
-            new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance),
+            LocalMmdbGeoIpResolverTests.Disabled,
             logger)
         {
             PipeName = pipeName,
@@ -322,9 +318,7 @@ public class ApiKeySettingsTests
             new BandwidthAlertTracker(monitor),
             new ControlPlaneState(),
             options,
-            new RestApiRouterTests.StubVerifier(),
-            new RestApiRouterTests.StubGeoIpResolver(),
-            new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance));
+            LocalMmdbGeoIpResolverTests.Disabled);
     }
 
     private sealed class FakeKeyStore

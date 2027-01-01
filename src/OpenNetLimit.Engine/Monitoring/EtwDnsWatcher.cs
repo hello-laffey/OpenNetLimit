@@ -323,6 +323,7 @@ internal sealed record EtwProvider(string SessionName, Guid Id, ulong Keyword, p
 /// <summary>Abstraction over the native Windows ETW real-time trace session for deterministic unit testing.</summary>
 internal interface IEtwSession : IDisposable
 {
+    bool IsRunning { get; }
     EtwSessionStartResult Start(EtwRawEventHandler onEvent);
     void Stop();
 }
@@ -520,6 +521,9 @@ internal sealed class WindowsEtwSession : IEtwSession
     // Pinned delegate references kept alive for the entire duration of ProcessTrace.
     private WindowsEtwNative.EventRecordCallback? _eventCallback;
     private WindowsEtwNative.EventTraceBufferCallback? _bufferCallback;
+
+    // ProcessTrace can return without Stop, e.g. when Windows ends the session externally.
+    public bool IsRunning => !_stopping && _consumerThread is { IsAlive: true };
 
     public WindowsEtwSession(EtwProvider provider)
     {

@@ -84,7 +84,7 @@
   <data name="Setup_ReadyBodySecondary" xml:space="preserve"><value>앱 행에 제한을 입력하거나 마우스 오른쪽 단추로 클릭해 더 많은 기능을 사용하세요. 창을 닫아도 OpenNetLimit을 시스템 트레이에 남겨 둘 수 있습니다.</value></data>
   <data name="Setup_ReadyHint" xml:space="preserve"><value>'마침'을 선택하면 열립니다.</value></data>
   <data name="Setup_ReadyTitle" xml:space="preserve"><value>준비 완료</value></data>
-  <data name="Setup_RequirementsAntivirus" xml:space="preserve"><value>일부 백신 프로그램은 WinDivert 드라이버를 위험 항목으로 표시합니다. 그런 경우 예외로 추가하세요.</value></data>
+  <data name="Setup_RequirementsAntivirus" xml:space="preserve"><value>속도 제한과 차단에만 WinDivert가 필요합니다. 보안 프로그램이 드라이버를 차단하면 보호 기능을 끄지 말고 모니터링 전용 모드를 사용하세요.</value></data>
   <data name="Setup_RequirementsStorage" xml:space="preserve"><value>규칙, 기록, 로그는 이 PC의 다음 위치에 저장됩니다:</value></data>
   <data name="Setup_RequirementsTitle" xml:space="preserve"><value>필요한 항목</value></data>
   <data name="Setup_Title" xml:space="preserve"><value>OpenNetLimit 설정</value></data>
@@ -107,9 +107,6 @@
   <data name="StatusBar_RecentAlerts" xml:space="preserve"><value>최근 알림: {0}</value></data>
   <data name="Theme_Dark" xml:space="preserve"><value>어둡게</value></data>
   <data name="Theme_Light" xml:space="preserve"><value>밝게</value></data>
-  <data name="Updates_Tooltip" xml:space="preserve"><value>하루에 한 번 GitHub에서 새 릴리스를 확인합니다. '업데이트'를 선택하기 전에는 아무것도 다운로드하지 않습니다.</value></data>
-  <data name="Update_Available" xml:space="preserve"><value>버전 {0} 사용 가능</value></data>
-  <data name="Update_Available_Tooltip" xml:space="preserve"><value>릴리스 페이지 열기</value></data>
   <data name="Diagnose_Button" xml:space="preserve"><value>진단 파일</value></data>
   <data name="Diagnose_Tooltip" xml:space="preserve"><value>서비스, 드라이버, Windows 정보를 버그 신고에 첨부할 .zip 파일로 저장한 다음 해당 폴더에 표시합니다. 앱 이름, 주소, 키는 포함되지 않습니다.</value></data>
   <data name="Diagnose_Working" xml:space="preserve"><value>진단 파일을 만드는 중…</value></data>
@@ -457,8 +454,7 @@
   <data name="Settings_UnitBits" xml:space="preserve"><value>초당 비트(bps, Kbps, Mbps)</value></data>
   <data name="Settings_SectionBehavior" xml:space="preserve"><value>트레이 및 시작</value></data>
   <data name="Settings_SectionIntegrations" xml:space="preserve"><value>서비스 및 연동</value></data>
-  <data name="Settings_VirusTotalLabel" xml:space="preserve"><value>VirusTotal</value></data>
-  <data name="Settings_GeoIpLabel" xml:space="preserve"><value>GeoIP</value></data>
+  <data name="Settings_GeoIpLabel" xml:space="preserve"><value>오프라인 GeoIP</value></data>
   <data name="Settings_GeoIpFailed" xml:space="preserve"><value>국가 데이터베이스를 불러오지 못해 국가를 지정한 규칙이 적용되지 않습니다</value></data>
   <data name="Settings_ApiKeyLabel" xml:space="preserve"><value>REST API 키</value></data>
   <data name="Settings_RetentionLabel" xml:space="preserve"><value>트래픽 기록</value></data>
@@ -470,7 +466,7 @@
   <data name="Settings_RetentionDays" xml:space="preserve"><value>{0}일</value></data>
   <data name="Settings_IntegrationsNote" xml:space="preserve"><value>이 항목들은 여기가 아니라 서비스에서 설정하므로 이 창에는 키가 표시되지 않습니다.</value></data>
   <data name="Settings_RestApiOn" xml:space="preserve"><value>로컬 REST API(이 PC의 스크립트용)</value></data>
-  <data name="Settings_RestApiHint" xml:space="preserve"><value>앱과 onl에는 필요하지 않습니다. 끄면 다시 시작한 후에도 꺼진 상태로 유지됩니다.</value></data>
+  <data name="Settings_RestApiHint" xml:space="preserve"><value>기본적으로 꺼져 있으며 이 PC에서만 연결할 수 있습니다. 앱과 onl에는 이 API가 필요하지 않습니다.</value></data>
   <data name="Settings_RestApiOffByEnvironment" xml:space="preserve"><value>서비스 환경의 OPENNETLIMIT_API_DISABLED 때문에 꺼진 상태로 유지됩니다.</value></data>
   <data name="AutoPause_PausedDetail" xml:space="preserve"><value>{0} 실행 중에는 자동으로 일시 중지됩니다.</value></data>
   <data name="AutoPause_Started_Title" xml:space="preserve"><value>게임을 위해 일시 중지됨</value></data>
@@ -506,41 +502,10 @@
   <data name="Rules_ProfileAll" xml:space="preserve"><value>모든 프로필</value></data>
   <data name="RuleEditor_ProfileLabel" xml:space="preserve"><value>프로필</value></data>
   <data name="RuleEditor_ProfileHint" xml:space="preserve"><value>모든 프로필에 적용하거나, 선택한 프로필이 활성 상태일 때만 적용합니다.</value></data>
-  <data name="Menu_WhenTransferFinishes" xml:space="preserve"><value>전송이 끝나면…</value></data>
-  <data name="PowerWatch_DialogTitle" xml:space="preserve"><value>전송이 끝나면</value></data>
-  <data name="PowerWatch_DialogSubtitle" xml:space="preserve"><value>{0} 전송이 끝나면 절전, 최대 절전 또는 시스템 종료를 실행합니다.</value></data>
-  <data name="PowerWatch_ActionLabel" xml:space="preserve"><value>실행할 작업</value></data>
-  <data name="PowerWatch_ActionSleep" xml:space="preserve"><value>절전</value></data>
-  <data name="PowerWatch_ActionHibernate" xml:space="preserve"><value>최대 절전</value></data>
-  <data name="PowerWatch_ActionShutdown" xml:space="preserve"><value>시스템 종료</value></data>
-  <data name="PowerWatch_ThresholdLabel" xml:space="preserve"><value>완료로 볼 속도(미만)</value></data>
-  <data name="PowerWatch_QuietMinutesLabel" xml:space="preserve"><value>최소 지속 시간</value></data>
-  <data name="PowerWatch_MinutesUnit" xml:space="preserve"><value>분</value></data>
-  <data name="PowerWatch_Hint" xml:space="preserve"><value>먼저 앱이 이 속도를 넘을 때까지 기다리며, 전송이 다시 시작되면 처음부터 다시 셉니다. 마지막 60초에는 취소할 수 있도록 이 창이 다시 나타납니다.</value></data>
-  <data name="PowerWatch_StartButton" xml:space="preserve"><value>대기 시작</value></data>
-  <data name="PowerWatch_BadThreshold" xml:space="preserve"><value>50이나 2 Mbps처럼 1 KB/s에서 1 GB/s 사이의 속도를 입력하세요.</value></data>
-  <data name="PowerWatch_BadMinutes" xml:space="preserve"><value>1에서 240 사이의 정수로 분을 입력하세요.</value></data>
-  <data name="PowerWatch_BannerWaiting" xml:space="preserve"><value>{0} 전송이 끝나면 {2}. 먼저 속도가 {1}을(를) 넘기를 기다리는 중입니다.</value></data>
-  <data name="PowerWatch_BannerArmed" xml:space="preserve"><value>{0} 전송이 끝나면 {1}. {2}분 동안 {3} 미만이면 끝난 것으로 봅니다.</value></data>
-  <data name="PowerWatch_BannerCountdown" xml:space="preserve"><value>{0} 전송이 끝난 것 같습니다. {2} 후 {1}.</value></data>
-  <data name="PowerWatch_EditButton" xml:space="preserve"><value>편집</value></data>
-  <data name="PowerWatch_CancelButton" xml:space="preserve"><value>취소</value></data>
-  <data name="PowerWatch_FinalWarningTitle" xml:space="preserve"><value>전송 완료</value></data>
-  <data name="PowerWatch_FinalWarningBody" xml:space="preserve"><value>{0} 전송이 끝난 것 같습니다. 취소하지 않으면 {2} 후 {1}.</value></data>
-  <data name="PowerWatch_FailedTitle" xml:space="preserve"><value>PC를 끄거나 절전 모드로 전환하지 못함</value></data>
   <data name="RuleEditor_StartTimeAutomation" xml:space="preserve"><value>시작 시간</value></data>
   <data name="RuleEditor_EndTimeAutomation" xml:space="preserve"><value>종료 시간</value></data>
   <data name="RuleEditor_QuotaPeriodAutomation" xml:space="preserve"><value>데이터 한도 기간</value></data>
   <data name="RuleEditor_AddNetworkDisabledHint" xml:space="preserve"><value>이 PC가 어느 네트워크에 있는지 서비스가 아직 알려 주지 않았습니다.</value></data>
-  <data name="PowerWatch_EditAutomation" xml:space="preserve"><value>전송이 끝났을 때 할 작업 변경</value></data>
-  <data name="PowerWatch_CancelAutomation" xml:space="preserve"><value>전송이 끝났을 때 할 작업 취소</value></data>
-  <data name="PowerWatch_CloseWarningTitle" xml:space="preserve"><value>전송이 끝나기 전에 끝낼까요?</value></data>
-  <data name="PowerWatch_CloseWarningMessage" xml:space="preserve"><value>OpenNetLimit이 전송이 끝나면 PC를 끄거나 절전 모드로 전환하려고 기다리는 중입니다. 지금 끝내면 실행되지 않습니다.</value></data>
-  <data name="PowerWatch_MenuDisabledHint" xml:space="preserve"><value>서비스가 연결된 상태에서 앱 하나를 선택하세요.</value></data>
-  <data name="PowerWatch_SleepFailed" xml:space="preserve"><value>Windows가 절전 모드로 전환하지 못했습니다.</value></data>
-  <data name="PowerWatch_HibernateFailed" xml:space="preserve"><value>Windows가 최대 절전 모드로 전환하지 못했습니다(최대 절전 모드가 꺼져 있을 수 있음).</value></data>
-  <data name="PowerWatch_ShutdownStartFailed" xml:space="preserve"><value>Windows 종료를 시작하지 못했습니다.</value></data>
-  <data name="PowerWatch_ShutdownExitFailed" xml:space="preserve"><value>Windows 종료에 실패했습니다(종료 코드 {0}).</value></data>
   <data name="Settings_InvalidServiceResponse" xml:space="preserve"><value>서비스가 보낸 응답을 OpenNetLimit이 읽지 못했습니다.</value></data>
   <data name="Settings_StartupWriteFailed" xml:space="preserve"><value>로그인할 때 OpenNetLimit을 시작할지 여부를 변경하지 못했습니다.</value></data>
   <data name="Rules_InactiveProfile" xml:space="preserve"><value>다른 프로필</value></data>
@@ -570,7 +535,6 @@
   <data name="SetLimit_UploadAutomationBits" xml:space="preserve"><value>업로드 제한(Kbps)</value></data>
   <data name="RuleEditor_NeedThrottleBits" xml:space="preserve"><value>낮출 속도를 0보다 크게 입력하세요. 1500 같은 Kbps 단위의 정수나 2.5 MB/s 같은 속도를 쓸 수 있습니다.</value></data>
   <data name="AlertEditor_NeedThresholdBits" xml:space="preserve"><value>0보다 큰 속도를 입력하세요. 1500 같은 Kbps 단위의 정수나 2.5 MB/s 같은 속도를 쓸 수 있습니다.</value></data>
-  <data name="PowerWatch_BadThresholdBits" xml:space="preserve"><value>400이나 1 MB/s처럼 1 Kbps에서 8.5 Gbps 사이의 속도를 입력하세요.</value></data>
   <data name="Empty_NotConnected" xml:space="preserve"><value>OpenNetLimit 서비스에 연결되지 않아 아직 표시할 내용이 없습니다. 다시 연결되면 바로 채워집니다.</value></data>
   <data name="Edit_NotConnected" xml:space="preserve"><value>OpenNetLimit 서비스가 연결될 때까지는 아무것도 변경할 수 없습니다.</value></data>
   <data name="Metric_Waiting" xml:space="preserve"><value>서비스를 기다리는 중</value></data>
@@ -583,7 +547,7 @@
   <data name="Profile_Created" xml:space="preserve"><value>{0} 프로필을 만들고 전환했습니다.</value></data>
   <data name="Profile_Deleted" xml:space="preserve"><value>{0} 프로필을 삭제했습니다. 규칙은 남아 있지만 프로필이 없으므로 꺼져 있습니다.</value></data>
   <data name="Profile_Restored" xml:space="preserve"><value>{0} 프로필을 복원했습니다.</value></data>
-  <data name="Update_OpenFailed" xml:space="preserve"><value>{0} 열기 실패: {1}</value></data>
+  <data name="DriverWarning_OpenFailed" xml:space="preserve"><value>{0} 열기 실패: {1}</value></data>
   <data name="ConnLog_CopiedOne" xml:space="preserve"><value>항목 1개를 클립보드에 복사했습니다.</value></data>
   <data name="Choice_HideToTray" xml:space="preserve"><value>트레이로 숨기기</value></data>
   <data name="Choice_ExitAnyway" xml:space="preserve"><value>그래도 끝내기</value></data>
@@ -620,10 +584,6 @@
   <data name="Status_NotTheService_Detail" xml:space="preserve"><value>{0}에서 OpenNetLimit 서비스의 연결 이름을 사용하고 있어 아무것도 보내지 않았습니다. 해당 프로그램을 닫고, 서비스가 중지되어 있으면 관리자 PowerShell에서 다음 명령으로 시작하세요: Start-Service OpenNetLimit. 소스에서 실행하는 서비스는 관리자 권한으로 실행해야 합니다.</value></data>
   <data name="Status_NotTheService_Program" xml:space="preserve"><value>{0}(프로세스 {1})</value></data>
   <data name="Status_NotTheService_Unnamed" xml:space="preserve"><value>다른 프로그램</value></data>
-  <data name="Settings_VirusTotalKeySaved" xml:space="preserve"><value>키 저장됨</value></data>
-  <data name="Settings_VirusTotalKeySavedOff" xml:space="preserve"><value>키 저장됨, 조회 꺼짐</value></data>
-  <data name="Settings_VirusTotalKeyInEnvironment" xml:space="preserve"><value>키가 이 PC의 모든 계정이 읽을 수 있는 환경 변수에 있습니다. 다음 명령으로 저장하세요: onl virustotal-key set</value></data>
-  <data name="Settings_VirusTotalNoKey" xml:space="preserve"><value>저장된 키 없음</value></data>
   <data name="RuleEditor_ResetDayLabel" xml:space="preserve"><value>매월 초기화 날짜</value></data>
   <data name="RuleEditor_ResetDayShortMonth" xml:space="preserve"><value>일(해당 날짜가 없는 달은 마지막 날)</value></data>
   <data name="RuleEditor_ResetDaySummary" xml:space="preserve"><value>매월 {0}일 초기화</value></data>
@@ -681,18 +641,6 @@
   <data name="Process_CountHint" xml:space="preserve"><value>프로세스 {0}개. 행을 펼치면 각각 볼 수 있습니다.</value></data>
   <data name="Processes_Column" xml:space="preserve"><value>프로세스</value></data>
   <data name="Processes_Automation" xml:space="preserve"><value>이 앱의 프로세스</value></data>
-  <data name="Update_Install" xml:space="preserve"><value>업데이트</value></data>
-  <data name="Update_Install_Tooltip" xml:space="preserve"><value>GitHub에서 설치 프로그램을 다운로드하고 GitHub에 등록된 SHA-256과 비교해 확인한 다음 엽니다. Windows가 관리자 권한을 요청합니다.</value></data>
-  <data name="Update_Downloading" xml:space="preserve"><value>{0}% 다운로드 중</value></data>
-  <data name="Update_Working" xml:space="preserve"><value>GitHub에서 업데이트를 다운로드하는 중…</value></data>
-  <data name="Update_Started" xml:space="preserve"><value>버전 {0} 설치 프로그램이 열렸습니다. 안내에 따라 업데이트를 마치세요.</value></data>
-  <data name="Update_NotStarted" xml:space="preserve"><value>설치 프로그램에 관리자 권한이 필요해 시작되지 않았습니다. 변경된 내용은 없습니다.</value></data>
-  <data name="Update_TurnedOff" xml:space="preserve"><value>이 PC에서는 업데이트가 꺼져 있습니다. 아무것도 다운로드하지 않았습니다.</value></data>
-  <data name="Update_NotNewer" xml:space="preserve"><value>GitHub의 최신 릴리스는 {0}(으)로, 현재 버전 {1}보다 새롭지 않습니다. 아무것도 다운로드하지 않았습니다.</value></data>
-  <data name="Update_NoCheckedSetup" xml:space="preserve"><value>릴리스에 SHA-256으로 확인할 수 있는 {0} 파일이 없습니다. 아무것도 다운로드하지 않았습니다.</value></data>
-  <data name="Update_OtherAddress" xml:space="preserve"><value>GitHub가 이 프로젝트의 릴리스가 아닌 주소를 가리켜 아무것도 설치하지 않았습니다: {0}</value></data>
-  <data name="Update_Mismatch" xml:space="preserve"><value>다운로드한 파일의 SHA-256이 GitHub에 등록된 값과 다릅니다. 파일을 삭제했으며 아무것도 설치하지 않았습니다.</value></data>
-  <data name="Update_Failed" xml:space="preserve"><value>업데이트에 실패했으며 변경된 내용은 없습니다: {0}</value></data>
   <data name="Row_OverLimit" xml:space="preserve"><value>제한 초과: {0}</value></data>
   <data name="Row_OverLimitHint" xml:space="preserve"><value>10초 이상 제한보다 25% 넘게 빠른 속도로 데이터를 주고받아 제한이 지켜지지 않고 있습니다. 신고하려면 창 아래쪽의 버튼으로 진단 파일을 저장하세요.</value></data>
   <data name="Connections_Close" xml:space="preserve"><value>닫기</value></data>
@@ -807,8 +755,6 @@
   <data name="Caution_TurnOff_SmartByte" xml:space="preserve"><value>SmartByte 앱에서 끄거나 Windows 설정의 '앱'에서 SmartByte를 제거하세요</value></data>
   <data name="Caution_TurnOff_LenovoVantage" xml:space="preserve"><value>Lenovo Vantage에 Network Boost가 있으면 끄세요</value></data>
   <data name="Caution_TurnOff_cFosSpeed" xml:space="preserve"><value>시계 옆 cFosSpeed 아이콘에서 트래픽 셰이핑을 끄세요</value></data>
-  <data name="Caution_VirusTotalKeyReadable" xml:space="preserve"><value>이 PC의 모든 계정이 {0}에 있는 VirusTotal 키를 읽을 수 있습니다. 관리자 터미널에서 "onl virustotal-key set"으로 키를 저장한 다음 변수를 제거하고 서비스를 다시 시작하세요.</value></data>
-  <data name="Caution_VirusTotalKeyReadableSaved" xml:space="preserve"><value>이 PC의 모든 계정이 {0}에 있는 VirusTotal 키를 읽을 수 있습니다. 서비스는 저장된 키를 사용하고 이 키는 무시하므로 변수를 제거하세요.</value></data>
   <data name="ConnLog_RuleAskMode" xml:space="preserve"><value>묻기 모드</value></data>
   <data name="DiagnoseWarning_Accounts" xml:space="preserve"><value>이 PC의 계정 이름을 읽지 못했습니다. 공유하기 전에 파일에 계정 이름이 있는지 확인하세요: {0}</value></data>
   <data name="DiagnoseWarning_WindowsBuild" xml:space="preserve"><value>Windows 빌드를 읽지 못했습니다: {0}</value></data>
@@ -844,9 +790,6 @@
   <data name="Profile_MenuAutomation" xml:space="preserve"><value>프로필 옵션</value></data>
   <data name="Settings_Theme" xml:space="preserve"><value>테마</value></data>
   <data name="Settings_Language" xml:space="preserve"><value>언어</value></data>
-  <data name="Settings_SectionUpdates" xml:space="preserve"><value>업데이트</value></data>
-  <data name="Settings_UpdatesCheck" xml:space="preserve"><value>새 버전 확인</value></data>
-  <data name="Settings_UpdatesManaged" xml:space="preserve"><value>새 버전 확인 여부는 조직에서 정하므로 여기에서 변경할 수 없습니다.</value></data>
   <data name="Settings_SectionsAutomation" xml:space="preserve"><value>설정 섹션</value></data>
   <data name="Setup_CheckAdminYes" xml:space="preserve"><value>이 창에 권한이 있습니다.</value></data>
   <data name="Setup_CheckAdminNo" xml:space="preserve"><value>이 창에는 권한이 없어 제한을 변경할 때 관리자 권한으로 다시 시작하라는 메시지가 표시됩니다.</value></data>
@@ -875,4 +818,28 @@
   <data name="StartType_FixHint" xml:space="preserve"><value>OpenNetLimit 서비스가 다시 Windows와 함께 시작되도록 설정합니다. 먼저 Windows가 관리자 권한을 요청합니다.</value></data>
   <data name="StartType_Fixed" xml:space="preserve"><value>이제 서비스가 다시 Windows와 함께 시작됩니다.</value></data>
   <data name="StartType_FixFailed" xml:space="preserve"><value>서비스 시작 방식을 변경하지 못했습니다. Windows 메시지: {0}</value></data>
+  <data name="AlertEditor_Duration" xml:space="preserve"><value>지속 시간(초)</value></data>
+  <data name="AlertEditor_DurationHint" xml:space="preserve"><value>0 = 즉시. 5초마다 확인합니다. 지속 알림은 같은 앱의 프로세스 속도를 합산합니다.</value></data>
+  <data name="AlertEditor_BadDuration" xml:space="preserve"><value>0~86400 사이의 정수(초)를 입력하세요.</value></data>
+  <data name="Alerts_Sustained" xml:space="preserve"><value>{0}, {1}초 동안</value></data>
+  <data name="Alert_SustainedNotice" xml:space="preserve"><value>{0}: {1} {2}, {3}초 동안 임계값 도달.</value></data>
+  <data name="Mode_MonitorOnly" xml:space="preserve"><value>모니터링만</value></data>
+  <data name="Mode_MonitorHint" xml:space="preserve"><value>ETW 모니터링 전용입니다. 제한하려면 --monitor-only 없이 서비스를 시작하세요.</value></data>
+  <data name="History_CustomRange" xml:space="preserve"><value>날짜 지정(UTC, 양 끝 포함)</value></data>
+  <data name="History_StartDate" xml:space="preserve"><value>시작일(UTC)</value></data>
+  <data name="History_EndDate" xml:space="preserve"><value>종료일(UTC, 당일 포함)</value></data>
+  <data name="History_PeriodHint" xml:space="preserve"><value>24시간은 현재 시간과 이전 23시간을 포함하며 현지 시간으로 표시합니다. 일별 및 월별 통계는 UTC 기준으로 오늘을 포함합니다. 지정한 기간은 시작일과 종료일을 모두 포함합니다.</value></data>
+  <data name="History_InvalidRange" xml:space="preserve"><value>두 날짜를 모두 선택하세요. 종료일은 시작일보다 이전일 수 없습니다.</value></data>
+  <data name="History_ProgramInfo" xml:space="preserve"><value>제조사 / 디지털 서명</value></data>
+  <data name="History_SignatureHint" xml:space="preserve"><value>제조사는 현재 파일의 버전 정보에서 가져옵니다. Windows에서 파일의 내장 디지털 서명을 오프라인으로 확인하며 인증서 해지 또는 카탈로그 서명은 확인하지 않습니다.</value></data>
+  <data name="History_Signed" xml:space="preserve"><value>오프라인 확인됨</value></data>
+  <data name="History_NoSignature" xml:space="preserve"><value>내장 서명 없음</value></data>
+  <data name="History_Unverified" xml:space="preserve"><value>확인되지 않음</value></data>
+  <data name="History_NoPath" xml:space="preserve"><value>경로 기록 없음</value></data>
+  <data name="History_Checking" xml:space="preserve"><value>확인 중…</value></data>
+  <data name="History_FilePresent" xml:space="preserve"><value>파일 있음</value></data>
+  <data name="History_FileMissing" xml:space="preserve"><value>파일 없음</value></data>
+  <data name="History_FileUnavailable" xml:space="preserve"><value>확인 불가</value></data>
+  <data name="History_LimitPath" xml:space="preserve"><value>{0}에 제한 설정</value></data>
+  <data name="Setup_MonitorOnly" xml:space="preserve"><value>모니터링 전용 (ETW): WinDivert, 속도 제한 및 차단 없음</value></data>
 </root>

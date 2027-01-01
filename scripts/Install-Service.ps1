@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param()
+param([switch]$MonitorOnly)
 
 $ErrorActionPreference = 'Stop'
 $serviceName = 'OpenNetLimit'
@@ -10,6 +10,8 @@ $fileList = Join-Path $source 'service-files.txt'
 # folder like C:\Tools any user could swap the program for one of their own.
 $serviceFolder = Join-Path $env:ProgramFiles 'OpenNetLimit Service'
 $serviceExecutable = Join-Path $serviceFolder 'OpenNetLimit.Service.exe'
+$serviceCommand = '"{0}"' -f $serviceExecutable
+if ($MonitorOnly) { $serviceCommand += ' --monitor-only' }
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = [Security.Principal.WindowsPrincipal]::new($identity)
@@ -173,7 +175,7 @@ catch {
 if ($null -eq $existing) {
     New-Service `
         -Name $serviceName `
-        -BinaryPathName ('"{0}"' -f $serviceExecutable) `
+        -BinaryPathName $serviceCommand `
         -DisplayName 'OpenNetLimit' `
         -Description 'Per-application bandwidth control and traffic monitoring.' `
         -StartupType Automatic | Out-Null
@@ -183,7 +185,7 @@ else {
     # Windows then tries C:\Program.exe before a service under C:\Program Files.
     $change = Get-CimInstance -ClassName Win32_Service -Filter "Name='$serviceName'" |
         Invoke-CimMethod -MethodName Change -Arguments @{
-            PathName  = '"{0}"' -f $serviceExecutable
+            PathName  = $serviceCommand
             StartMode = 'Automatic'
         }
     if ($change.ReturnValue -ne 0) {

@@ -751,7 +751,7 @@ public class TrafficMonitor : ITrafficMonitor, IDisposable
                 totalDown += down - repeatedDown;
                 totalUp += up - repeatedUp;
                 processes.Add(new ProcessUsageDelta(info.ProcessId, info.ProcessName, down, up, localDown, localUp,
-                    repeatedDown, repeatedUp));
+                    repeatedDown, repeatedUp, info.ProcessPath));
             }
 
             foreach (var info in _usageMarks.Keys.Where(info => !seen.Contains(info)).ToList())

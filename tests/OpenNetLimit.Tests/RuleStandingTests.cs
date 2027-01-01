@@ -10,7 +10,6 @@ using OpenNetLimit.Engine.Rules;
 using OpenNetLimit.Service.API;
 using OpenNetLimit.Service.Control;
 using OpenNetLimit.Service.IPC;
-using OpenNetLimit.Service.Plugins;
 using OpenNetLimit.Service.Storage;
 using OpenNetLimit.UI.Services;
 using OpenNetLimit.UI.ViewModels;
@@ -492,8 +491,7 @@ public sealed class RuleStandingTests
 
         var reply = await router.HandleAsync(new RestApiRequest("GET", "/api/v1/rules/explain", "?process=Chrome.exe", string.Empty, IsLoopback: true, ApiKey: null));
         var server = new PipeServer(monitor, rules, new BandwidthAlertTracker(monitor), new ControlPlaneState(),
-            new RestApiRouterTests.StubVerifier(), new RestApiRouterTests.StubGeoIpResolver(),
-            new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance), NullLogger<PipeServer>.Instance);
+            LocalMmdbGeoIpResolverTests.Disabled, NullLogger<PipeServer>.Instance);
         var piped = await server.ProcessCommandAsync("EXPLAIN_RULES", "Chrome.exe", CancellationToken.None);
 
         Assert.Equal(200, reply.StatusCode);
@@ -527,8 +525,7 @@ public sealed class RuleStandingTests
         var status = new DiagnosticInfo { Paused = true };
         var controlPlane = new ControlPlaneState { DiagnosticProvider = () => status };
         var server = new PipeServer(monitor, rules, new BandwidthAlertTracker(monitor), controlPlane,
-            new RestApiRouterTests.StubVerifier(), new RestApiRouterTests.StubGeoIpResolver(),
-            new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance), NullLogger<PipeServer>.Instance);
+            LocalMmdbGeoIpResolverTests.Disabled, NullLogger<PipeServer>.Instance);
         var vm = new MainViewModel();
 
         var paused = await server.ProcessCommandAsync("EXPLAIN_RULES", "chrome", CancellationToken.None);

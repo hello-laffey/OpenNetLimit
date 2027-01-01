@@ -112,18 +112,6 @@ public sealed class TrafficChartViewModel : INotifyPropertyChanged
             OnPropertyChanged(nameof(IsEmpty));
     }
 
-    public void LoadSamples(IEnumerable<double> downloadBytesPerSecond, IEnumerable<double> uploadBytesPerSecond)
-    {
-        _downloadPoints.Clear();
-        _uploadPoints.Clear();
-        foreach (var value in downloadBytesPerSecond)
-            _downloadPoints.Add(new ObservableValue(value));
-        foreach (var value in uploadBytesPerSecond)
-            _uploadPoints.Add(new ObservableValue(value));
-        FitAxes();
-        OnPropertyChanged(nameof(IsEmpty));
-    }
-
     /// <summary>
     /// Always a minute wide with the newest sample at the right edge, so the line comes in from
     /// the right while the first minute fills instead of being stretched over the whole chart.

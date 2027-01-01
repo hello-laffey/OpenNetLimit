@@ -153,15 +153,21 @@ public sealed class LocalPipeTransportTests
     }
 
     [Fact]
-    public void TryMapToPipeCommand_StatsOverAnotherSpan_StayOnRest()
+    public async Task DisabledRest_PreservesPathRangeAndMultilineCsv()
     {
-        // The pipe's stats commands take no span, so only the default one maps.
-        Assert.Equal("STATS_TOP", LocalPipeTransport.TryMapToPipeCommand(HttpMethod.Get, "/api/v1/stats/top?days=7&limit=20"));
-        Assert.Equal("STATS_DAILY steam", LocalPipeTransport.TryMapToPipeCommand(HttpMethod.Get, "/api/v1/stats/daily?processName=steam&days=30"));
-        Assert.Null(LocalPipeTransport.TryMapToPipeCommand(HttpMethod.Get, "/api/v1/stats/top?days=30&limit=20"));
-        Assert.Null(LocalPipeTransport.TryMapToPipeCommand(HttpMethod.Get, "/api/v1/stats/top?days=7&limit=5"));
-        Assert.Null(LocalPipeTransport.TryMapToPipeCommand(HttpMethod.Get, "/api/v1/stats/hourly?processName=steam&hours=48"));
-        Assert.Null(LocalPipeTransport.TryMapToPipeCommand(HttpMethod.Get, "/api/v1/stats/daily?processName=steam&days=7"));
+        const string csv = "period,bytes_sent\r\n2026-12-01,256\r\n";
+        var reply = await LocalPipeTransport.SendAsync(null, LocalUrl, true, HttpMethod.Get,
+            "/api/v1/stats/daily?processPath=C%3A%5CMy%20App.exe&from=2026-12-01&to=2026-12-02&format=csv", null,
+            (command, _) =>
+            {
+                Assert.StartsWith("STATS_DAILY ", command);
+                using var payload = System.Text.Json.JsonDocument.Parse(command["STATS_DAILY ".Length..]);
+                Assert.Equal(@"C:\My App.exe", payload.RootElement.GetProperty("processPath").GetString());
+                Assert.Equal("2026-12-02", payload.RootElement.GetProperty("to").GetString());
+                Assert.True(payload.RootElement.GetProperty("csv").GetBoolean());
+                return Task.FromResult((true, System.Text.Json.JsonSerializer.Serialize(csv)));
+            });
+        Assert.Equal(csv, reply.Body);
     }
 
     [Fact]
@@ -250,7 +256,7 @@ public sealed class LocalPipeTransportTests
         Assert.Equal("CONNECTIONS 1234", LocalPipeTransport.TryMapToPipeCommand(HttpMethod.Get, "/api/v1/connections/open?pid=1234"));
         Assert.Equal("CONNECTIONS", LocalPipeTransport.TryMapToPipeCommand(HttpMethod.Get, "/api/v1/connections/open"));
         Assert.Equal("GROUP_RULES My Group", LocalPipeTransport.TryMapToPipeCommand(HttpMethod.Get, "/api/v1/groups/My%20Group"));
-        Assert.Equal("STATS_HOURLY steam", LocalPipeTransport.TryMapToPipeCommand(HttpMethod.Get, "/api/v1/stats/hourly?processName=steam&hours=24"));
+        Assert.Equal("STATS_HOURLY {\"process\":\"steam\",\"hours\":48}", LocalPipeTransport.TryMapToPipeCommand(HttpMethod.Get, "/api/v1/stats/hourly?processName=steam&hours=48"));
         Assert.Equal("PAUSE {\"stayPaused\":true}", LocalPipeTransport.TryMapToPipeCommand(HttpMethod.Post, "/api/v1/engine/pause?stay=True"));
         Assert.Equal("RESUME", LocalPipeTransport.TryMapToPipeCommand(HttpMethod.Post, "/api/v1/engine/resume"));
         Assert.Equal("CLOSE_CONNECTION {\"processId\":7}",
@@ -265,9 +271,7 @@ public sealed class LocalPipeTransportTests
         Assert.NotNull(addCmd);
         Assert.DoesNotContain('\n', addCmd);
 
-        // Unsupported options stay on REST.
-        Assert.Null(LocalPipeTransport.TryMapToPipeCommand(HttpMethod.Get, "/api/v1/stats/hourly?processName=&hours=24&format=csv"));
-        Assert.Null(LocalPipeTransport.TryMapToPipeCommand(HttpMethod.Post, "/api/v1/rules/import?replace=True", "[]"));
+        Assert.Equal("REPLACE_RULES []", LocalPipeTransport.TryMapToPipeCommand(HttpMethod.Post, "/api/v1/rules/import?replace=True", "[]"));
     }
 
     [Fact]

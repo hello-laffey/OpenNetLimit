@@ -1,4 +1,3 @@
-using OpenNetLimit.Core.Updates;
 using OpenNetLimit.UI.Services;
 using Xunit;
 
@@ -16,8 +15,7 @@ public sealed class FirstRunTests : IDisposable
     private Dictionary<string, string> AppEnvironment => new()
     {
         [UiPaths.SettingsDirectoryVariable] = _settingsDir,
-        ["OPENNETLIMIT_UI_CULTURE"] = "en-US",
-        [UpdateChecker.DisableVariable] = "1"
+        ["OPENNETLIMIT_UI_CULTURE"] = "en-US"
     };
 
     private static bool IsWizard(string title) => title == "Set up OpenNetLimit";

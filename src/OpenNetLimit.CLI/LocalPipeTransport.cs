@@ -35,11 +35,6 @@ internal static class LocalPipeTransport
     internal const string KeyHint =
         "The service wants its API key for this. Set OPENNETLIMIT_API_KEY to the service's API key.";
 
-    // The defaults the pipe's stats commands use, since they take no other parameters.
-    private const string DefaultHours = "24";
-    private const string DefaultDailyDays = "30";
-    private const string DefaultTopDays = "7";
-    private const string DefaultTopLimit = "20";
 
     public static bool CanFallbackToLocalPipe(string baseUrl, string? apiKey)
     {
@@ -88,7 +83,7 @@ internal static class LocalPipeTransport
     /// (<see cref="CanReachLocalPipe"/>). Throws an <see cref="HttpRequestException"/> when neither answers.
     /// </summary>
     internal static async Task<FallbackReply> SendAsync(
-        HttpClient client,
+        HttpClient? client,
         string baseUrl,
         bool pipeAllowed,
         HttpMethod method,
@@ -98,6 +93,21 @@ internal static class LocalPipeTransport
         CancellationToken ct = default,
         bool pipeWhenDown = false)
     {
+        if (client is null)
+        {
+            if (!pipeAllowed || TryMapToPipeCommand(method, path, jsonBody) is not { } local)
+                throw new HttpRequestException("The request cannot be sent to the local service.");
+            try
+            {
+                var (success, value) = await sendPipe(local, ct);
+                return PipeReply(success, value, path, AdminHint);
+            }
+            catch (Exception ex) when (IsUnreachable(ex) || ex is NotTheServiceException)
+            {
+                throw new HttpRequestException(ex.Message, ex);
+            }
+        }
+
         HttpStatusCode? refusal = null;
         string? restBody = null;
         HttpRequestException? httpError = null;
@@ -131,7 +141,7 @@ internal static class LocalPipeTransport
             try
             {
                 var (ok, body) = await sendPipe(command, ct);
-                return new FallbackReply(ok, body, !ok && IsAdminRefusal(body) ? (pipeAllowed ? AdminHint : ApiDownAdminHint) : null);
+                return PipeReply(ok, body, path, pipeAllowed ? AdminHint : ApiDownAdminHint);
             }
             catch (Exception ex) when (IsUnreachable(ex))
             {
@@ -148,12 +158,15 @@ internal static class LocalPipeTransport
         throw impostor is null ? httpError! : new HttpRequestException(impostor.Message, impostor);
     }
 
-    /// <summary>
-    /// Maps a REST API request to an equivalent single-line Named Pipe command, or returns
-    /// <c>null</c> when the endpoint/options have no direct pipe equivalent (e.g. CSV export,
-    /// <c>rules import --replace</c>, or stats over a span the pipe can't ask for), or when a
-    /// value would break the one-command-per-line protocol.
-    /// </summary>
+    private static FallbackReply PipeReply(bool ok, string body, string path, string adminHint)
+    {
+        // The pipe uses one JSON value per line, so CSV newlines arrive escaped.
+        if (ok && path.Contains("format=csv", StringComparison.OrdinalIgnoreCase))
+            body = JsonSerializer.Deserialize<string>(body) ?? "";
+        return new FallbackReply(ok, body, !ok && IsAdminRefusal(body) ? adminHint : null);
+    }
+
+    /// <summary>Map a CLI request to one line on the local pipe.</summary>
     internal static string? TryMapToPipeCommand(HttpMethod method, string pathAndQuery, string? jsonBody = null)
     {
         var queryIdx = pathAndQuery.IndexOf('?');
@@ -162,9 +175,6 @@ internal static class LocalPipeTransport
 
         // The pipe reads one command per line, so a line break in a value would be a second command.
         if (HasLineBreak(Uri.UnescapeDataString(path)) || query.Any(kv => HasLineBreak(kv.Key) || HasLineBreak(kv.Value)))
-            return null;
-
-        if (query.TryGetValue("format", out var fmt) && fmt.Equals("csv", StringComparison.OrdinalIgnoreCase))
             return null;
 
         if (method == HttpMethod.Get)
@@ -219,28 +229,40 @@ internal static class LocalPipeTransport
                 return "PC_LIMIT_SUGGESTION";
             if (path.Equals("/api/v1/history", StringComparison.OrdinalIgnoreCase))
                 return "HISTORY";
-            // The pipe's stats commands always cover their default span, so any other one stays on REST.
-            if (path.Equals("/api/v1/stats/top", StringComparison.OrdinalIgnoreCase))
+            if (path.StartsWith("/api/v1/stats/", StringComparison.OrdinalIgnoreCase))
             {
-                return IsDefault(query, "days", DefaultTopDays) && IsDefault(query, "limit", DefaultTopLimit)
-                    ? "STATS_TOP"
-                    : null;
-            }
-            if (path.Equals("/api/v1/stats/hourly", StringComparison.OrdinalIgnoreCase))
-            {
-                if (!IsDefault(query, "hours", DefaultHours))
-                    return null;
-                return query.TryGetValue("processName", out var proc) && !string.IsNullOrWhiteSpace(proc)
-                    ? $"STATS_HOURLY {proc}"
-                    : "STATS_HOURLY";
-            }
-            if (path.Equals("/api/v1/stats/daily", StringComparison.OrdinalIgnoreCase))
-            {
-                if (!IsDefault(query, "days", DefaultDailyDays))
-                    return null;
-                return query.TryGetValue("processName", out var proc) && !string.IsNullOrWhiteSpace(proc)
-                    ? $"STATS_DAILY {proc}"
-                    : "STATS_DAILY";
+                var command = path["/api/v1/stats/".Length..].ToLowerInvariant() switch
+                {
+                    "hourly" => "STATS_HOURLY",
+                    "daily" => "STATS_DAILY",
+                    "top" => "STATS_TOP",
+                    _ => null
+                };
+                if (command is null) return null;
+                var payload = new JsonObject();
+                foreach (var (key, value) in query)
+                {
+                    switch (key)
+                    {
+                        case "processName":
+                            if (value.Length != 0) payload["process"] = value;
+                            break;
+                        case "processPath" or "from" or "to":
+                            payload[key] = value;
+                            break;
+                        case "days" or "hours" or "limit":
+                            if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var count) || count < 1)
+                                return null;
+                            payload[key] = count;
+                            break;
+                        case "format" when value == "csv" && command != "STATS_TOP":
+                            payload["csv"] = true;
+                            break;
+                        default:
+                            return null;
+                    }
+                }
+                return payload.Count == 0 ? command : $"{command} {payload.ToJsonString()}";
             }
             return null;
         }
@@ -254,7 +276,7 @@ internal static class LocalPipeTransport
             if (path.Equals("/api/v1/rules/import", StringComparison.OrdinalIgnoreCase))
             {
                 if (query.TryGetValue("replace", out var rep) && rep.Equals("true", StringComparison.OrdinalIgnoreCase))
-                    return null;
+                    return $"REPLACE_RULES {CompactJson(jsonBody)}";
                 return $"IMPORT_RULES {CompactJson(jsonBody)}";
             }
             if (path.Equals("/api/v1/restore", StringComparison.OrdinalIgnoreCase))
@@ -436,10 +458,6 @@ internal static class LocalPipeTransport
     }
 
     private static bool HasLineBreak(string value) => value.AsSpan().IndexOfAny('\r', '\n') >= 0;
-
-    /// <summary>The query leaves the parameter out or gives the value the pipe's command uses anyway.</summary>
-    private static bool IsDefault(Dictionary<string, string> query, string name, string pipeDefault) =>
-        !query.TryGetValue(name, out var value) || string.IsNullOrWhiteSpace(value) || value.Trim() == pipeDefault;
 
     private static Dictionary<string, string> ParseQuery(string query)
     {

@@ -10,12 +10,11 @@ namespace OpenNetLimit.Service.Storage;
 internal sealed class UnsavedHistory(int maxRows = UnsavedHistory.DefaultMaxRows)
 {
     /// <summary>
-    /// A row is one app in one hour, so 50 apps that are never quiet fill this in about eight
-    /// days. It comes to 1 to 2 MB.
+    /// A row is one executable in one hour, so 50 that are never quiet fill this in about eight days.
     /// </summary>
     internal const int DefaultMaxRows = 10_000;
 
-    private readonly SortedDictionary<DateTime, Dictionary<string, ProcessUsageDelta>> _hours = [];
+    private readonly SortedDictionary<DateTime, Dictionary<(string Name, string Path), ProcessUsageDelta>> _hours = [];
 
     public int Rows { get; private set; }
 
@@ -31,12 +30,18 @@ internal sealed class UnsavedHistory(int maxRows = UnsavedHistory.DefaultMaxRows
         {
             if (app.BytesReceived == 0 && app.BytesSent == 0)
                 continue;
-            if (_hours.TryGetValue(hour, out var apps) && apps.TryGetValue(app.ProcessName, out var kept))
+            var key = (app.ProcessName, app.ProcessPath ?? string.Empty);
+            if (_hours.TryGetValue(hour, out var apps) && apps.TryGetValue(key, out var kept))
             {
-                apps[app.ProcessName] = new ProcessUsageDelta(0, app.ProcessName,
-                    kept.BytesReceived + app.BytesReceived, kept.BytesSent + app.BytesSent,
-                    kept.LocalBytesReceived + app.LocalBytesReceived, kept.LocalBytesSent + app.LocalBytesSent,
-                    kept.RepeatedBytesReceived + app.RepeatedBytesReceived, kept.RepeatedBytesSent + app.RepeatedBytesSent);
+                apps[key] = kept with
+                {
+                    BytesReceived = kept.BytesReceived + app.BytesReceived,
+                    BytesSent = kept.BytesSent + app.BytesSent,
+                    LocalBytesReceived = kept.LocalBytesReceived + app.LocalBytesReceived,
+                    LocalBytesSent = kept.LocalBytesSent + app.LocalBytesSent,
+                    RepeatedBytesReceived = kept.RepeatedBytesReceived + app.RepeatedBytesReceived,
+                    RepeatedBytesSent = kept.RepeatedBytesSent + app.RepeatedBytesSent
+                };
                 continue;
             }
             if (Rows >= maxRows && !DropOldestHourExcept(hour))
@@ -45,8 +50,8 @@ internal sealed class UnsavedHistory(int maxRows = UnsavedHistory.DefaultMaxRows
                 continue;
             }
             if (apps is null)
-                _hours[hour] = apps = new Dictionary<string, ProcessUsageDelta>(StringComparer.Ordinal);
-            apps[app.ProcessName] = app with { ProcessId = 0 };
+                _hours[hour] = apps = [];
+            apps[key] = app with { ProcessId = 0 };
             Rows++;
         }
     }

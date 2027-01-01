@@ -110,6 +110,8 @@ public sealed class CommandOptionsTests
 
     [Theory]
     [InlineData("top", "--days", "all")]
+    [InlineData("top", "--from", "2026-02-02")]
+    [InlineData("daily", "--to", "2026-02-02")]
     [InlineData("top", "--limit", "0")]
     [InlineData("daily", "--days", "-3")]
     [InlineData("daily", "--hours", "5")]
@@ -129,6 +131,10 @@ public sealed class CommandOptionsTests
         Assert.Equal("/api/v1/stats/daily?processName=steam&days=90&format=csv",
             Cli.StatsPath(["daily", "--process", "steam", "--days", "90", "--csv"], TextWriter.Null));
         Assert.Equal("/api/v1/stats/top?days=7&limit=5", Cli.StatsPath(["top", "--limit", "5"], TextWriter.Null));
+        Assert.Equal("/api/v1/stats/top?from=2026-11-01&to=2026-11-01",
+            Cli.StatsPath(["top", "--from", "2026-11-01", "--to", "2026-11-01"], TextWriter.Null));
+        Assert.Null(Cli.StatsPath(["daily", "--from", "2026-11-02", "--to", "2026-11-01"], TextWriter.Null));
+        Assert.Null(Cli.StatsPath(["daily", "--days", "5", "--from", "2026-11-01", "--to", "2026-11-02"], TextWriter.Null));
     }
 
     [Theory]
@@ -209,7 +215,10 @@ public sealed class CommandOptionsTests
     [Theory]
     [InlineData(null, "http://127.0.0.1:47719")]
     [InlineData("  ", "http://127.0.0.1:47719")]
-    [InlineData("http://10.0.0.5:47719/", "http://10.0.0.5:47719")]
+    [InlineData("http://10.0.0.5:47719/", null)]
+    [InlineData("https://remote.example/", null)]
+    [InlineData("http://127.0.0.1@remote.example/", null)]
+    [InlineData("http://[::1]:47719/", "http://[::1]:47719")]
     [InlineData("10.0.0.5:47719", null)]
     [InlineData("ftp://10.0.0.5", null)]
     public void TheServiceAddress_IsAnHttpOneOrAnError(string? configured, string? expected)

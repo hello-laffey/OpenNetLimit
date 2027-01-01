@@ -11,6 +11,8 @@ namespace OpenNetLimit.Tests;
 
 public sealed class LocalMmdbGeoIpResolverTests
 {
+    internal static readonly LocalMmdbGeoIpResolver Disabled = new(null, NullLogger<LocalMmdbGeoIpResolver>.Instance);
+
     [Theory]
     [InlineData(24)]
     [InlineData(28)]
@@ -95,7 +97,7 @@ public sealed class LocalMmdbGeoIpResolverTests
     }
 
     [Fact]
-    public async Task LocalMmdb_TakesPrecedenceOverFreeIpApi_WithZeroOutboundHttpCalls()
+    public async Task LocalMmdb_LoadsTheDefaultDatabase_AndRejectsInvalidOverrides()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"onl-geo-{Guid.NewGuid():N}");
         Directory.CreateDirectory(dir);
@@ -113,29 +115,16 @@ public sealed class LocalMmdbGeoIpResolverTests
             var explicitEnv = Path.Combine(dir, "custom.mmdb");
             Assert.Equal(explicitEnv, GeoIpOptions.ResolveDatabasePath(envPath: explicitEnv, dataDirectory: dir));
 
-            var failingHttp = new HttpClient(new ThrowingHandler());
-            var options = new GeoIpOptions
-            {
-                Enabled = true, // Even if online GeoIP is also enabled, local MMDB must win.
-                DatabasePath = resolvedDefault
-            };
-
-            var resolver = GeoIpOptions.CreateResolver(options, NullLoggerFactory.Instance, failingHttp);
-            Assert.IsType<LocalMmdbGeoIpResolver>(resolver);
+            var resolver = new LocalMmdbGeoIpResolver(resolvedDefault, NullLogger<LocalMmdbGeoIpResolver>.Instance);
 
             var info = await resolver.ResolveAsync(IPAddress.Parse("8.8.8.8"));
             Assert.Equal(GeoIpStatus.Located, info.Status);
             Assert.Equal("US", info.CountryCode);
 
-            // Fail-closed: when OPENNETLIMIT_GEOIP_DB points to a missing/corrupt/UNC file, CreateResolver
-            // must NOT fall back to FreeIpApiGeoIpResolver even when Enabled = true.
             foreach (var badDb in new[] { explicitEnv, @"\\server\share\db.mmdb" })
             {
-                var badResolver = GeoIpOptions.CreateResolver(
-                    new GeoIpOptions { Enabled = true, DatabasePath = badDb },
-                    NullLoggerFactory.Instance,
-                    failingHttp);
-                Assert.IsType<LocalMmdbGeoIpResolver>(badResolver);
+                var badResolver = new LocalMmdbGeoIpResolver(GeoIpOptions.ResolveDatabasePath(badDb, dir),
+                    NullLogger<LocalMmdbGeoIpResolver>.Instance);
                 var badResult = await badResolver.ResolveAsync(IPAddress.Parse("8.8.8.8"));
                 Assert.Equal(GeoIpStatus.Error, badResult.Status);
             }
@@ -375,12 +364,6 @@ public sealed class LocalMmdbGeoIpResolverTests
         var path = Path.Combine(Path.GetTempPath(), $"onl-test-{Guid.NewGuid():N}.mmdb");
         File.WriteAllBytes(path, bytes);
         return path;
-    }
-
-    private sealed class ThrowingHandler : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            throw new InvalidOperationException("Offline MMDB resolver must never perform HTTP requests.");
     }
 
     /// <summary>Minimal MaxMind DB v2 binary fixture builder for unit tests.</summary>

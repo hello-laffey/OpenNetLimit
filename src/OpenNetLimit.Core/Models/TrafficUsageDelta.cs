@@ -29,6 +29,7 @@ public sealed class TrafficUsageDelta
 /// (<see cref="ProcessTrafficInfo.RepeatedBytesReceived"/>). None of it is in the local part.
 /// </param>
 /// <param name="RepeatedBytesSent"><paramref name="RepeatedBytesReceived"/> for uploads.</param>
+/// <param name="ProcessPath">The executable's full path, or null when Windows didn't provide it.</param>
 public sealed record ProcessUsageDelta(
     uint ProcessId,
     string ProcessName,
@@ -37,4 +38,5 @@ public sealed record ProcessUsageDelta(
     long LocalBytesReceived = 0,
     long LocalBytesSent = 0,
     long RepeatedBytesReceived = 0,
-    long RepeatedBytesSent = 0);
+    long RepeatedBytesSent = 0,
+    string? ProcessPath = null);

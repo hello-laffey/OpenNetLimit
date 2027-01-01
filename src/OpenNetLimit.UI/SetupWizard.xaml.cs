@@ -76,6 +76,7 @@ public partial class SetupWizard : Window
         var service = SetupCheck.Service(install, running, SetupCheck.InstallScript is not null);
         ShowLine(ServiceMark, ServiceState, service);
         _serviceFix = service.Fix;
+        MonitorOnlyCheck.Visibility = service.Fix == ServiceFix.Install ? Visibility.Visible : Visibility.Collapsed;
         ServiceFixButton.Visibility = service.Fix == ServiceFix.None ? Visibility.Collapsed : Visibility.Visible;
         var fixKey = service.Fix == ServiceFix.Install ? "Setup_InstallService" : "Action_StartService";
         ServiceFixButton.SetBinding(ContentControl.ContentProperty, Localized(fixKey));
@@ -102,7 +103,7 @@ public partial class SetupWizard : Window
         var startInfo = fix switch
         {
             ServiceFix.Start => ServiceStart.BuildStartInfo(),
-            ServiceFix.Install when SetupCheck.InstallScript is { } script => SetupCheck.BuildInstallStartInfo(script),
+            ServiceFix.Install when SetupCheck.InstallScript is { } script => SetupCheck.BuildInstallStartInfo(script, MonitorOnlyCheck.IsChecked == true),
             _ => null
         };
         if (startInfo is null)

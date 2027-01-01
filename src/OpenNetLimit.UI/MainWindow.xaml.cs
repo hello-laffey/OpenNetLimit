@@ -35,25 +35,13 @@ public partial class MainWindow : Window
     {
         ApplyFlowDirection();
         InitializeComponent();
-        // Captures keep the designed size so screenshots match from PC to PC.
-        if (!MarketingCapture.IsEnabled)
-            WindowFit.Apply(this, WindowFit.WorkAreaUnderCursor(this));
+        WindowFit.Apply(this, WindowFit.WorkAreaUnderCursor(this));
         DataContext = _viewModel;
-        if (MarketingCapture.IsEnabled)
-        {
-            if (MarketingCapture.BaseView == "history")
-                HistoryTab.IsSelected = true;
-            else if (MarketingCapture.BaseView == "rules")
-                RulesTab.IsSelected = true;
-            else if (MarketingCapture.BaseView == "connection-log")
-                ConnectionLogTab.IsSelected = true;
-        }
         _viewModel.BandwidthAlertRaised += OnBandwidthAlertRaised;
         _viewModel.TrayNoticeRaised += OnTrayNotice;
         _viewModel.EngineStateChanged += UpdateTrayPauseState;
         _viewModel.ProfilesChanged += OnProfilesChanged;
         _viewModel.AskPromptsArrived += OnAskPromptsArrived;
-        _viewModel.PowerWatchRestoreRequested += OnPowerWatchRestoreRequested;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         _viewModel.ServiceConnected += ReloadOpenTab;
         _viewModel.RulesViewModel.PropertyChanged += OnRulesPropertyChanged;
@@ -61,8 +49,7 @@ public partial class MainWindow : Window
         LocalizationManager.CultureChanged += OnCultureChanged;
         DisplayUnits.UnitChanged += OnDisplayUnitChanged;
         UpdateLimitColumnHeader();
-        if (!MarketingCapture.IsEnabled)
-            InitializeTrayIcon();
+        InitializeTrayIcon();
         StateChanged += OnStateChanged;
         // The Rules tab's publisher check is for someone looking at it, not a window in the tray.
         IsVisibleChanged += (_, _) => _viewModel.IsRulesTabActive = IsVisible && RulesTab.IsSelected;
@@ -150,8 +137,6 @@ public partial class MainWindow : Window
             try
             {
                 if (!UiPreferences.ShouldProceedWithTrayExit(_viewModel.AskModeEnabled, ConfirmAskModeTrayExit))
-                    return;
-                if (_viewModel.HasPowerWatch && ChoiceDialog.ForPowerWatchFromTray().Ask(this) != WindowCloseAction.Close)
                     return;
             }
             finally
@@ -275,7 +260,7 @@ public partial class MainWindow : Window
 
     private void OpenSpeedWindow()
     {
-        if (_speedWindow is not null || MarketingCapture.IsEnabled)
+        if (_speedWindow is not null)
             return;
         _speedWindow = new SpeedWindow(_viewModel);
         _speedWindow.Closed += (_, _) =>
@@ -342,24 +327,17 @@ public partial class MainWindow : Window
         }
     }
 
-    internal void TakeOverPowerWatch(PowerWatchHandOver watch) => _viewModel.TakeOverPowerWatch(watch);
-
     internal void RequestForceClose() => _forceClose = true;
 
     internal void ActivateFromTray() => RestoreFromTray();
 
     private void OnClosing(object? sender, CancelEventArgs e)
     {
-        if (MarketingCapture.IsEnabled)
-            return;
-
         var decision = UiPreferences.DecideWindowClose(
             _forceClose,
             UiPreferences.Load().CloseToTray,
             _viewModel.AskModeEnabled,
             () => ChoiceDialog.ForAskMode().Ask(this));
-        if (decision == WindowCloseAction.Close && !_forceClose && _viewModel.HasPowerWatch)
-            decision = ChoiceDialog.ForPowerWatch().Ask(this);
 
         if (decision == WindowCloseAction.HideToTray)
         {
@@ -393,8 +371,7 @@ public partial class MainWindow : Window
     private void OnRestartAsAdmin(object sender, RoutedEventArgs e)
     {
         var startInfo = UiPreferences.BuildElevationStartInfo(Environment.ProcessPath,
-            [.. _viewModel.PowerWatchToHandOver?.ToArguments() ?? [],
-             .. SettingsCarry.ArgumentsFor(UiPaths.SettingsDirectory, System.Security.Principal.WindowsIdentity.GetCurrent().User)]);
+            SettingsCarry.ArgumentsFor(UiPaths.SettingsDirectory, System.Security.Principal.WindowsIdentity.GetCurrent().User));
         if (startInfo is null)
             return;
         try
@@ -429,7 +406,6 @@ public partial class MainWindow : Window
         _viewModel.EngineStateChanged -= UpdateTrayPauseState;
         _viewModel.ProfilesChanged -= OnProfilesChanged;
         _viewModel.AskPromptsArrived -= OnAskPromptsArrived;
-        _viewModel.PowerWatchRestoreRequested -= OnPowerWatchRestoreRequested;
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         _viewModel.ServiceConnected -= ReloadOpenTab;
         _viewModel.RulesViewModel.PropertyChanged -= OnRulesPropertyChanged;
@@ -464,7 +440,15 @@ public partial class MainWindow : Window
         _trayIcon?.ShowBalloonTip(
             5000,
             LocalizationManager.Text("Alert_BalloonTitle"),
-            TrayNotice.Fit(alert.Message, TrayNotice.MaxBodyLength),
+            TrayNotice.Fit(alert.SustainedSeconds > 0
+                ? LocalizationManager.Format("Alert_SustainedNotice", alert.ProcessName,
+                    LocalizationManager.Text(alert.Direction switch
+                    {
+                        OpenNetLimit.Core.Models.RuleDirection.Upload => "Alerts_Upload",
+                        OpenNetLimit.Core.Models.RuleDirection.Download => "Alerts_Download",
+                        _ => "Alerts_Both"
+                    }), ProcessViewModel.FormatBytes(alert.ObservedBytesPerSecond), alert.SustainedSeconds)
+                : alert.Message, TrayNotice.MaxBodyLength),
             Forms.ToolTipIcon.Warning);
     }
 
@@ -521,63 +505,6 @@ public partial class MainWindow : Window
     }
 
     private async void OnBlockSelected(object sender, RoutedEventArgs e) => await _viewModel.BlockSelectedAsync();
-
-    private void OnConfigurePowerWatch(object sender, RoutedEventArgs e)
-    {
-        if (!_viewModel.CanStartPowerWatch || _viewModel.SelectedProcess is not { } row)
-            return;
-
-        _viewModel.IsEditingPowerWatch = true;
-        try
-        {
-            var existing = _viewModel.PowerWatchConfig is { } cfg
-                && cfg.ProcessName.Equals(row.ProcessName, StringComparison.OrdinalIgnoreCase)
-                    ? cfg
-                    : null;
-            var dialog = new PowerWatchDialog(row.ProcessName, existing) { Owner = this };
-            if (dialog.ShowDialog() == true && dialog.ResultConfig is { } result)
-                _viewModel.UpdatePowerWatch(result);
-        }
-        finally
-        {
-            _viewModel.IsEditingPowerWatch = false;
-        }
-    }
-
-    private void OnEditPowerWatch(object sender, RoutedEventArgs e)
-    {
-        if (_viewModel.PowerWatchConfig is not { } current)
-            return;
-
-        _viewModel.IsEditingPowerWatch = true;
-        try
-        {
-            var dialog = new PowerWatchDialog(current.ProcessName, current) { Owner = this };
-            if (dialog.ShowDialog() == true && dialog.ResultConfig is { } result)
-                _viewModel.UpdatePowerWatch(result);
-        }
-        finally
-        {
-            _viewModel.IsEditingPowerWatch = false;
-        }
-    }
-
-    private void OnCancelPowerWatch(object sender, RoutedEventArgs e) => _viewModel.CancelPowerWatch();
-
-    private void OnPowerWatchRestoreRequested(PowerWatchAction action, string processName, TimeSpan remaining)
-    {
-        if (MarketingCapture.IsEnabled)
-            return;
-        RestoreFromTray();
-        _trayIcon?.ShowBalloonTip(
-            5000,
-            LocalizationManager.Text("PowerWatch_FinalWarningTitle"),
-            LocalizationManager.Format("PowerWatch_FinalWarningBody",
-                processName,
-                TransferPowerWatch.ActionDisplayName(action),
-                TransferPowerWatch.FormatCountdown(remaining)),
-            Forms.ToolTipIcon.Warning);
-    }
 
     /// <summary>The app's limit is being read for the dialog, so a second click doesn't open another.</summary>
     private bool _openingLimit;
@@ -753,7 +680,7 @@ public partial class MainWindow : Window
     /// </summary>
     private void ShowAskPrompts(bool activate)
     {
-        if (!_viewModel.HasAskPending || MarketingCapture.IsEnabled)
+        if (!_viewModel.HasAskPending)
             return;
         if (_askWindow is null)
         {
@@ -784,7 +711,7 @@ public partial class MainWindow : Window
 
     private async void OnProfileSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_syncingProfileCombo || MarketingCapture.IsEnabled)
+        if (_syncingProfileCombo)
             return;
         if (ProfileCombo.SelectedItem is not string selected
             || string.Equals(selected, _viewModel.SelectedProfileChoice, StringComparison.OrdinalIgnoreCase))
@@ -832,25 +759,24 @@ public partial class MainWindow : Window
         {
             var currentPrefs = UiPreferences.Load();
             var currentStartup = StartupRegistration.IsEnabled();
-            var autoPause = !MarketingCapture.IsEnabled && _viewModel.EngineDiagnostics is not null
+            bool hasEnforcement = _viewModel.EngineDiagnostics is { MonitorOnly: false };
+            var autoPause = hasEnforcement
                 ? await _viewModel.GetAutoPauseConfigAsync()
                 : null;
-            bool canEditAutoPause = !MarketingCapture.IsEnabled
-                && _viewModel.IsAdmin
+            bool canEditAutoPause = _viewModel.IsAdmin
                 && _viewModel.EngineDiagnostics is { ChangesRefused: null }
                 && autoPause is not null;
-            var history = !MarketingCapture.IsEnabled && _viewModel.EngineDiagnostics is not null
+            var history = _viewModel.EngineDiagnostics is not null
                 ? await _viewModel.HistorySettings.ReadAsync()
                 : null;
             bool canEditHistory = _viewModel.IsAdmin && _viewModel.EngineDiagnostics is { ChangesRefused: null };
-            var metered = !MarketingCapture.IsEnabled && _viewModel.EngineDiagnostics is not null
+            var metered = hasEnforcement
                 ? await _viewModel.GetMeteredNetworksAsync()
                 : null;
 
             var dialog = new SettingsDialog(currentPrefs, currentStartup, _viewModel.EngineDiagnostics, autoPause, canEditAutoPause,
-                history, canEditHistory, metered, canEditMetered: canEditHistory,
-                backUp: _viewModel.EngineDiagnostics is not null ? _viewModel.BackUpSetupAsync : null, canRestore: canEditHistory,
-                updatesEnabled: _viewModel.UpdatesEnabled, canChangeUpdates: _viewModel.CanToggleUpdates,
+                history, canEditHistory, metered, canEditMetered: hasEnforcement && canEditHistory,
+                backUp: hasEnforcement ? _viewModel.BackUpSetupAsync : null, canRestore: hasEnforcement && canEditHistory,
                 canChangeRestApi: canEditHistory)
             {
                 Owner = this
@@ -882,8 +808,6 @@ public partial class MainWindow : Window
                 ThemeManager.ApplyTheme(dialog.ResultTheme);
             if (dialog.ResultCultureCode != LocalizationManager.CurrentCultureCode)
                 LocalizationManager.SetCulture(dialog.ResultCultureCode);
-            if (dialog.ResultUpdatesEnabled is { } checkForUpdates)
-                _viewModel.SetUpdatesEnabled(checkForUpdates);
 
             if (dialog.ResultHistoryChange is { } historyChange)
                 await _viewModel.HistorySettings.SaveAsync(historyChange);
@@ -947,13 +871,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnOpenReleasePage(object sender, RoutedEventArgs e)
-    {
-        _viewModel.OpenReleasePage();
-    }
-
-    private async void OnInstallUpdate(object sender, RoutedEventArgs e) => await _viewModel.InstallUpdateAsync();
-
     private void OnOpenDriverGuide(object sender, RoutedEventArgs e) => _viewModel.OpenDriverGuide();
 
     private void OnTabChanged(object sender, SelectionChangedEventArgs e)
@@ -969,8 +886,6 @@ public partial class MainWindow : Window
     /// <summary>Fills the tab that's open, when it's picked and again when the service comes back.</summary>
     private async void ReloadOpenTab()
     {
-        if (MarketingCapture.IsEnabled)
-            return;
         if (HistoryTab.IsSelected)
             await _viewModel.HistoryViewModel.LoadDataAsync();
         else if (RulesTab.IsSelected)
@@ -1036,8 +951,7 @@ public partial class MainWindow : Window
 
     private async void OnConnectionLogRefresh(object sender, RoutedEventArgs e)
     {
-        if (!MarketingCapture.IsEnabled)
-            await _viewModel.ConnectionLogViewModel.LoadAsync();
+        await _viewModel.ConnectionLogViewModel.LoadAsync();
     }
 
     private void OnConnectionLogClear(object sender, RoutedEventArgs e) =>
@@ -1174,7 +1088,7 @@ public partial class MainWindow : Window
 
     private void OpenAlertEditor(OpenNetLimit.Core.Models.BandwidthAlertRule? alert)
     {
-        if (!Rules.CanEdit)
+        if (!Rules.CanEditAlerts)
             return;
         new AlertEditorDialog(alert, edited => Rules.SaveAlertAsync(edited, isNew: alert is null)) { Owner = this }.ShowDialog();
     }
@@ -1183,6 +1097,60 @@ public partial class MainWindow : Window
     {
         if (Rules.CanChangeSelectedAlert && Rules.SelectedAlert is { } row)
             await Rules.DeleteAlertAsync(row);
+    }
+
+    private async void OnHistoryLoadingRow(object sender, DataGridRowEventArgs e)
+    {
+        if (e.Row.Item is TopApplicationRow row)
+            await _viewModel.HistoryViewModel.LoadMetadataAsync(row);
+    }
+
+    private void OnHistorySorting(object sender, DataGridSortingEventArgs e)
+    {
+        // WPF reverses the direction on click. Start numeric columns with the largest first.
+        if (e.Column.SortDirection is null && e.Column.SortMemberPath != nameof(TopApplicationRow.ProcessName))
+            e.Column.SortDirection = ListSortDirection.Ascending;
+    }
+
+    private async void OnHistorySetLimit(object sender, RoutedEventArgs e)
+    {
+        if (_openingLimit || !Rules.CanEdit || sender is not FrameworkElement { DataContext: TopApplicationRow { CanSetLimit: true } row })
+            return;
+
+        _openingLimit = true;
+        try
+        {
+            var rules = await _viewModel.HistoryViewModel.ReadRulesAsync();
+            if (rules is null || !Rules.CanEdit)
+                return;
+
+            // The live-app shortcut creates name rules. Here even two copies of the same .exe
+            // must stay separate, so open the path editor and never edit a broader limit.
+            var path = row.Target.ProcessPath!;
+            var status = _viewModel.EngineDiagnostics;
+            var current = LimitMenu.ExistingLimit(rules.Where(rule =>
+                path.Equals(rule.OnlyProgramFile(), StringComparison.OrdinalIgnoreCase)), row.ProcessName, null, path, status);
+            if (current is not null)
+            {
+                OpenRuleEditor(current);
+                return;
+            }
+
+            var dialog = new RuleEditorDialog(null, edited =>
+            {
+                if (path.Equals(edited.ProcessPath, StringComparison.OrdinalIgnoreCase)
+                    && LimitMenu.Deciding(rules, row.ProcessName, path, status: status) is { Action: not RuleAction.Block })
+                    edited.Priority = LimitMenu.OrderAbove(rules, row.ProcessName, path);
+                return Rules.SaveRuleAsync(edited, isNew: true);
+            }, _viewModel.CurrentNetwork, _viewModel.Profiles.ToList(),
+                countriesWork: _viewModel.EngineDiagnostics is not { GeoIpEnabled: false }) { Owner = this };
+            dialog.PathBox.Text = path;
+            dialog.ShowDialog();
+        }
+        finally
+        {
+            _openingLimit = false;
+        }
     }
 
     private async void OnHistoryRefresh(object sender, RoutedEventArgs e)

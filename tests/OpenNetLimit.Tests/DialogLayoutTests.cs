@@ -328,17 +328,12 @@ public sealed class DialogLayoutTests
     });
 
     [Theory]
-    [InlineData(true, false, false, true)]
-    [InlineData(false, false, false, false)]
-    [InlineData(true, true, false, false)]
-    [InlineData(true, false, true, false)]
-    public void TheSetupWizard_NeverHoldsUpAPowerWatchBeingHandedOver(bool firstRun, bool minimized, bool powerWatch, bool opens)
+    [InlineData(true, false, true)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, false)]
+    public void TheSetupWizard_OpensOnlyOnAVisibleFirstRun(bool firstRun, bool minimized, bool opens)
     {
-        var watch = powerWatch
-            ? new PowerWatchHandOver(new TransferPowerWatchConfig("steam", PowerWatchAction.Sleep, 1024, TimeSpan.FromMinutes(5)), Armed: true)
-            : null;
-
-        Assert.Equal(opens, App.OpensWizard(firstRun, minimized, watch));
+        Assert.Equal(opens, App.OpensWizard(firstRun, minimized));
     }
 
     [Fact]
@@ -495,16 +490,14 @@ public sealed class DialogLayoutTests
     [InlineData("ko")]
     public void TheExitQuestion_HasRoomForAllItsButtons(string language) => InLanguage(language, () =>
     {
-        foreach (var dialog in new[] { ChoiceDialog.ForAskMode(), ChoiceDialog.ForPowerWatch() })
-        {
-            LayOut(dialog);
-            var buttons = (FrameworkElement)dialog.CancelButton.Parent;
-            var footer = (Border)buttons.Parent;
+        var dialog = ChoiceDialog.ForAskMode();
+        LayOut(dialog);
+        var buttons = (FrameworkElement)dialog.CancelButton.Parent;
+        var footer = (Border)buttons.Parent;
 
-            Assert.True(dialog.TrayButton.ActualWidth > 50, "The buttons weren't laid out.");
-            var left = dialog.CancelButton.TranslatePoint(default, footer).X;
-            Assert.True(left >= footer.Padding.Left - 0.5, $"The first button starts at {left}, outside the {footer.Padding.Left} padding.");
-        }
+        Assert.True(dialog.TrayButton.ActualWidth > 50, "The buttons weren't laid out.");
+        var left = dialog.CancelButton.TranslatePoint(default, footer).X;
+        Assert.True(left >= footer.Padding.Left - 0.5, $"The first button starts at {left}, outside the {footer.Padding.Left} padding.");
     });
 
     [Fact]
@@ -579,10 +572,9 @@ public sealed class DialogLayoutTests
         yield return SetLimitDialog.ForWindowsDownloads(null);
         yield return new SettingsDialog(new UiPreferencesData(), startMinimized: false, diagnostics: null);
         yield return new AlertEditorDialog(null, _ => Task.FromResult<string?>(null));
-        yield return new PowerWatchDialog("steam");
         yield return new ProfileNameDialog();
         yield return ChoiceDialog.ForAskMode();
-        yield return ChoiceDialog.ForPowerWatch();
+        yield return ChoiceDialog.ForAskModeFromTray();
         yield return new SetupWizard();
         using var vm = new MainViewModel { IsAdmin = true };
         ShowPrompts(vm, Prompt("first"), Prompt("second"));

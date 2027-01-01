@@ -168,7 +168,7 @@ public static class UiPreferences
         return false;
     }
 
-    /// <param name="arguments">What the elevated copy carries on with, such as a running power watch.</param>
+    /// <param name="arguments">Arguments for the elevated process, such as the user's settings folder.</param>
     public static ProcessStartInfo? BuildElevationStartInfo(string? executablePath, IEnumerable<string>? arguments = null)
     {
         if (string.IsNullOrWhiteSpace(executablePath))

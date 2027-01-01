@@ -1,4 +1,3 @@
-using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using OpenNetLimit.Core.Diagnostics;
@@ -12,10 +11,7 @@ using OpenNetLimit.Engine.Rules;
 using OpenNetLimit.Service;
 using OpenNetLimit.Service.API;
 using OpenNetLimit.Service.Control;
-using OpenNetLimit.Service.Geo;
 using OpenNetLimit.Service.IPC;
-using OpenNetLimit.Service.Plugins;
-using OpenNetLimit.Service.Security;
 using OpenNetLimit.UI;
 using OpenNetLimit.UI.Services;
 using Xunit;
@@ -144,7 +140,6 @@ public sealed class AutoPauseWatchlistTests
                 monitor,
                 boot.RunPipe,
                 new BandwidthAlertTracker(monitor),
-                new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance),
                 controlPlane,
                 NullLogger<EngineWorker>.Instance,
                 dir,
@@ -221,7 +216,6 @@ public sealed class AutoPauseWatchlistTests
                 monitor,
                 boot.RunPipe,
                 new BandwidthAlertTracker(monitor),
-                new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance),
                 new ControlPlaneState(),
                 NullLogger<EngineWorker>.Instance,
                 dir,
@@ -291,7 +285,6 @@ public sealed class AutoPauseWatchlistTests
                 monitor,
                 boot.RunPipe,
                 new BandwidthAlertTracker(monitor),
-                new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance),
                 controlPlane,
                 NullLogger<EngineWorker>.Instance,
                 dir,
@@ -390,7 +383,7 @@ public sealed class AutoPauseWatchlistTests
         var monitor = new TrafficMonitor();
         var pipe = new PipeServer(
             monitor, new RuleEngine(), new BandwidthAlertTracker(monitor), controlPlane,
-            new DummyVerifier(), new DummyGeoIp(), new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance),
+            LocalMmdbGeoIpResolverTests.Disabled,
             NullLogger<PipeServer>.Instance);
 
         var getPipe = await pipe.ProcessCommandAsync("AUTO_PAUSE", "", CancellationToken.None);
@@ -438,8 +431,7 @@ public sealed class AutoPauseWatchlistTests
         var router = new RestApiRouter(
             monitor, new RuleEngine(), new BandwidthAlertTracker(monitor), controlPlane,
             new RestApiOptions { ApiKey = "test-key" },
-            new DummyVerifier(), new DummyGeoIp(),
-            new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance));
+            LocalMmdbGeoIpResolverTests.Disabled);
         var refusedRest = await router.HandleAsync(new RestApiRequest(
             Method: "PUT",
             Path: "/api/v1/auto-pause",
@@ -477,7 +469,6 @@ public sealed class AutoPauseWatchlistTests
                 monitor,
                 boot.RunPipe,
                 new BandwidthAlertTracker(monitor),
-                new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance),
                 controlPlane,
                 NullLogger<EngineWorker>.Instance,
                 dir,
@@ -657,20 +648,5 @@ public sealed class AutoPauseWatchlistTests
         public string? RegisteredImagePath() => null;
         public void DeleteRegistration() { }
         public void Stop() => State = DriverServiceState.Stopped;
-    }
-
-    private sealed class DummyVerifier : IProcessVerifier
-    {
-        public Task<ProcessVerificationInfo> VerifyFileAsync(string processPath, CancellationToken ct = default) =>
-            throw new NotSupportedException();
-        public IReadOnlyList<ProcessVerificationInfo> GetCachedResults() => [];
-    }
-
-    private sealed class DummyGeoIp : IGeoIpResolver
-    {
-        public Task<GeoIpInfo> ResolveAsync(IPAddress ipAddress, CancellationToken ct = default) =>
-            throw new NotSupportedException();
-        public GeoIpInfo? GetCached(IPAddress ipAddress) => null;
-        public IReadOnlyList<GeoIpInfo> GetCachedResults() => [];
     }
 }

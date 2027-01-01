@@ -7,6 +7,9 @@ public class DiagnosticInfo
     public int ProtocolVersion { get; set; } = IpcProtocol.ProtocolVersion;
     public bool Running { get; set; }
 
+    /// <summary>The service observes ETW network events without loading WinDivert or enforcing rules.</summary>
+    public bool MonitorOnly { get; set; }
+
     /// <summary>Why the packet engine isn't running, when the service knows. Null when it's healthy.</summary>
     public string? EngineError { get; set; }
 
@@ -67,16 +70,6 @@ public class DiagnosticInfo
     public DateTime StartedAt { get; set; }
 
     // Non-secret integration status indicators displayed in the UI Settings dialog.
-    public bool VirusTotalConfigured { get; set; }
-
-    /// <summary>Whether the VirusTotal key in use was saved with <c>onl virustotal-key set</c>.</summary>
-    public bool VirusTotalKeySaved { get; set; }
-
-    /// <summary>
-    /// Whether the service's environment holds a VirusTotal key, in use or not. Every account on the
-    /// PC can read it there.
-    /// </summary>
-    public bool VirusTotalKeyInEnvironment { get; set; }
     public bool GeoIpEnabled { get; set; }
     public string? GeoIpSource { get; set; }
     public bool ApiKeyConfigured { get; set; }

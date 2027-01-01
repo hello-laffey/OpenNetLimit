@@ -12,7 +12,6 @@ using OpenNetLimit.Engine.Rules;
 using OpenNetLimit.Service.API;
 using OpenNetLimit.Service.Control;
 using OpenNetLimit.Service.IPC;
-using OpenNetLimit.Service.Plugins;
 using OpenNetLimit.UI.Services;
 using OpenNetLimit.UI.ViewModels;
 using Xunit;
@@ -433,8 +432,7 @@ public sealed class RuleStandingCapTests
         var quotas = new QuotaTracker(rules, monitor);
         controlPlane!.QuotaTracker = quotas;
         var server = new PipeServer(monitor, rules, new BandwidthAlertTracker(monitor), controlPlane,
-            new RestApiRouterTests.StubVerifier(), new RestApiRouterTests.StubGeoIpResolver(),
-            new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance), NullLogger<PipeServer>.Instance);
+            LocalMmdbGeoIpResolverTests.Disabled, NullLogger<PipeServer>.Instance);
         async Task<string> Ask()
         {
             var reply = await router.HandleAsync(new RestApiRequest("GET", "/api/v1/rules/explain", "?process=chrome", string.Empty, IsLoopback: true, ApiKey: null));

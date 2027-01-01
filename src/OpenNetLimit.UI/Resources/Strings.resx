@@ -84,7 +84,7 @@
   <data name="Setup_ReadyBodySecondary" xml:space="preserve"><value>Type a limit in an app's row, or right-click it for more. Closing the window can leave OpenNetLimit in the system tray.</value></data>
   <data name="Setup_ReadyHint" xml:space="preserve"><value>Choose Finish to open it.</value></data>
   <data name="Setup_ReadyTitle" xml:space="preserve"><value>Ready to go</value></data>
-  <data name="Setup_RequirementsAntivirus" xml:space="preserve"><value>Some antivirus programs flag the WinDivert driver. If yours does, add an exception for it.</value></data>
+  <data name="Setup_RequirementsAntivirus" xml:space="preserve"><value>Only limits and blocking need WinDivert. If security software blocks the driver, use monitor-only mode without disabling protection.</value></data>
   <data name="Setup_RequirementsStorage" xml:space="preserve"><value>Rules, history and logs are saved on this PC, in:</value></data>
   <data name="Setup_RequirementsTitle" xml:space="preserve"><value>What it needs</value></data>
   <data name="Setup_Title" xml:space="preserve"><value>Set up OpenNetLimit</value></data>
@@ -107,9 +107,6 @@
   <data name="StatusBar_RecentAlerts" xml:space="preserve"><value>Recent alerts: {0}</value></data>
   <data name="Theme_Dark" xml:space="preserve"><value>Dark</value></data>
   <data name="Theme_Light" xml:space="preserve"><value>Light</value></data>
-  <data name="Updates_Tooltip" xml:space="preserve"><value>Checks GitHub once a day for a new release. Nothing is downloaded until you select Update.</value></data>
-  <data name="Update_Available" xml:space="preserve"><value>Version {0} is available</value></data>
-  <data name="Update_Available_Tooltip" xml:space="preserve"><value>Open the release page</value></data>
   <data name="Diagnose_Button" xml:space="preserve"><value>Diagnostics file</value></data>
   <data name="Diagnose_Tooltip" xml:space="preserve"><value>Saves the service, driver and Windows details in a .zip to attach to a bug report, then shows it in its folder. App names, addresses and keys are left out.</value></data>
   <data name="Diagnose_Working" xml:space="preserve"><value>Making the diagnostics file…</value></data>
@@ -457,8 +454,7 @@
   <data name="Settings_UnitBits" xml:space="preserve"><value>Bits per second (bps, Kbps, Mbps)</value></data>
   <data name="Settings_SectionBehavior" xml:space="preserve"><value>Tray and startup</value></data>
   <data name="Settings_SectionIntegrations" xml:space="preserve"><value>Service and integrations</value></data>
-  <data name="Settings_VirusTotalLabel" xml:space="preserve"><value>VirusTotal</value></data>
-  <data name="Settings_GeoIpLabel" xml:space="preserve"><value>GeoIP</value></data>
+  <data name="Settings_GeoIpLabel" xml:space="preserve"><value>Offline GeoIP</value></data>
   <data name="Settings_GeoIpFailed" xml:space="preserve"><value>The country database couldn't be loaded, so rules on countries don't apply</value></data>
   <data name="Settings_ApiKeyLabel" xml:space="preserve"><value>REST API key</value></data>
   <data name="Settings_RetentionLabel" xml:space="preserve"><value>Traffic history</value></data>
@@ -470,7 +466,7 @@
   <data name="Settings_RetentionDays" xml:space="preserve"><value>{0} days</value></data>
   <data name="Settings_IntegrationsNote" xml:space="preserve"><value>These are set up on the service, not here, so no key ever shows in this window.</value></data>
   <data name="Settings_RestApiOn" xml:space="preserve"><value>Local REST API, for scripts on this PC</value></data>
-  <data name="Settings_RestApiHint" xml:space="preserve"><value>The app and onl don't need it. Turned off, it stays off after restarts.</value></data>
+  <data name="Settings_RestApiHint" xml:space="preserve"><value>Off by default. Only scripts on this PC can connect. The app and onl don't need this API.</value></data>
   <data name="Settings_RestApiOffByEnvironment" xml:space="preserve"><value>OPENNETLIMIT_API_DISABLED in the service's environment keeps it off.</value></data>
   <data name="AutoPause_PausedDetail" xml:space="preserve"><value>Auto-paused while {0} is running.</value></data>
   <data name="AutoPause_Started_Title" xml:space="preserve"><value>Paused for a game</value></data>
@@ -506,41 +502,10 @@
   <data name="Rules_ProfileAll" xml:space="preserve"><value>All profiles</value></data>
   <data name="RuleEditor_ProfileLabel" xml:space="preserve"><value>Profile</value></data>
   <data name="RuleEditor_ProfileHint" xml:space="preserve"><value>All profiles, or only while the one you pick is active.</value></data>
-  <data name="Menu_WhenTransferFinishes" xml:space="preserve"><value>When transfer finishes…</value></data>
-  <data name="PowerWatch_DialogTitle" xml:space="preserve"><value>When the transfer finishes</value></data>
-  <data name="PowerWatch_DialogSubtitle" xml:space="preserve"><value>Sleep, hibernate or shut down once {0} is done.</value></data>
-  <data name="PowerWatch_ActionLabel" xml:space="preserve"><value>Then</value></data>
-  <data name="PowerWatch_ActionSleep" xml:space="preserve"><value>Sleep</value></data>
-  <data name="PowerWatch_ActionHibernate" xml:space="preserve"><value>Hibernate</value></data>
-  <data name="PowerWatch_ActionShutdown" xml:space="preserve"><value>Shut down</value></data>
-  <data name="PowerWatch_ThresholdLabel" xml:space="preserve"><value>Finished when below</value></data>
-  <data name="PowerWatch_QuietMinutesLabel" xml:space="preserve"><value>For at least</value></data>
-  <data name="PowerWatch_MinutesUnit" xml:space="preserve"><value>minutes</value></data>
-  <data name="PowerWatch_Hint" xml:space="preserve"><value>It waits until the app goes above that speed first, and starts over if the transfer picks up again. The last 60 seconds bring this window back so you can cancel.</value></data>
-  <data name="PowerWatch_StartButton" xml:space="preserve"><value>Start waiting</value></data>
-  <data name="PowerWatch_BadThreshold" xml:space="preserve"><value>Enter a speed between 1 KB/s and 1 GB/s, like 50 or 2 Mbps.</value></data>
-  <data name="PowerWatch_BadMinutes" xml:space="preserve"><value>Enter a whole number of minutes between 1 and 240.</value></data>
-  <data name="PowerWatch_BannerWaiting" xml:space="preserve"><value>{2} when {0} finishes. Waiting for it to go above {1} first.</value></data>
-  <data name="PowerWatch_BannerArmed" xml:space="preserve"><value>{1} when {0} finishes, once it stays below {3} for {2} min.</value></data>
-  <data name="PowerWatch_BannerCountdown" xml:space="preserve"><value>{0} looks finished. {1} in {2}.</value></data>
-  <data name="PowerWatch_EditButton" xml:space="preserve"><value>Edit</value></data>
-  <data name="PowerWatch_CancelButton" xml:space="preserve"><value>Cancel</value></data>
-  <data name="PowerWatch_FinalWarningTitle" xml:space="preserve"><value>Transfer finished</value></data>
-  <data name="PowerWatch_FinalWarningBody" xml:space="preserve"><value>{0} looks finished. {1} in {2} unless you cancel.</value></data>
-  <data name="PowerWatch_FailedTitle" xml:space="preserve"><value>Couldn't turn off or sleep the PC</value></data>
   <data name="RuleEditor_StartTimeAutomation" xml:space="preserve"><value>Start time</value></data>
   <data name="RuleEditor_EndTimeAutomation" xml:space="preserve"><value>End time</value></data>
   <data name="RuleEditor_QuotaPeriodAutomation" xml:space="preserve"><value>Data cap period</value></data>
   <data name="RuleEditor_AddNetworkDisabledHint" xml:space="preserve"><value>The service hasn't said which network this PC is on yet.</value></data>
-  <data name="PowerWatch_EditAutomation" xml:space="preserve"><value>Change what happens when the transfer finishes</value></data>
-  <data name="PowerWatch_CancelAutomation" xml:space="preserve"><value>Cancel what happens when the transfer finishes</value></data>
-  <data name="PowerWatch_CloseWarningTitle" xml:space="preserve"><value>Exit before the transfer finishes?</value></data>
-  <data name="PowerWatch_CloseWarningMessage" xml:space="preserve"><value>OpenNetLimit is waiting for a transfer to finish so it can turn off the PC or put it to sleep. If you exit, it won't.</value></data>
-  <data name="PowerWatch_MenuDisabledHint" xml:space="preserve"><value>Select one app while the service is connected.</value></data>
-  <data name="PowerWatch_SleepFailed" xml:space="preserve"><value>Windows couldn't enter Sleep mode.</value></data>
-  <data name="PowerWatch_HibernateFailed" xml:space="preserve"><value>Windows couldn't enter Hibernate mode (hibernation may be disabled).</value></data>
-  <data name="PowerWatch_ShutdownStartFailed" xml:space="preserve"><value>Couldn't start Windows shutdown.</value></data>
-  <data name="PowerWatch_ShutdownExitFailed" xml:space="preserve"><value>Windows shutdown failed (exit code {0}).</value></data>
   <data name="Settings_InvalidServiceResponse" xml:space="preserve"><value>The service sent back something OpenNetLimit couldn't read.</value></data>
   <data name="Settings_StartupWriteFailed" xml:space="preserve"><value>Couldn't change whether OpenNetLimit starts when you sign in.</value></data>
   <data name="Rules_InactiveProfile" xml:space="preserve"><value>Other profile</value></data>
@@ -570,7 +535,6 @@
   <data name="SetLimit_UploadAutomationBits" xml:space="preserve"><value>Upload limit in Kbps</value></data>
   <data name="RuleEditor_NeedThrottleBits" xml:space="preserve"><value>Enter the speed to slow it to, above 0: a whole number of Kbps, like 1500, or a speed like 2.5 MB/s.</value></data>
   <data name="AlertEditor_NeedThresholdBits" xml:space="preserve"><value>Enter a speed above 0: a whole number of Kbps, like 1500, or a speed like 2.5 MB/s.</value></data>
-  <data name="PowerWatch_BadThresholdBits" xml:space="preserve"><value>Enter a speed between 1 Kbps and 8.5 Gbps, like 400 or 1 MB/s.</value></data>
   <data name="Empty_NotConnected" xml:space="preserve"><value>Not connected to the OpenNetLimit service, so there's nothing to show yet. This fills in as soon as it's back.</value></data>
   <data name="Edit_NotConnected" xml:space="preserve"><value>Nothing can be changed until the OpenNetLimit service is connected.</value></data>
   <data name="Metric_Waiting" xml:space="preserve"><value>Waiting for the service</value></data>
@@ -583,7 +547,7 @@
   <data name="Profile_Created" xml:space="preserve"><value>Created the profile {0} and switched to it.</value></data>
   <data name="Profile_Deleted" xml:space="preserve"><value>Deleted the profile {0}. Its rules are kept, but they're off without it.</value></data>
   <data name="Profile_Restored" xml:space="preserve"><value>Restored the profile {0}.</value></data>
-  <data name="Update_OpenFailed" xml:space="preserve"><value>Couldn't open {0}: {1}</value></data>
+  <data name="DriverWarning_OpenFailed" xml:space="preserve"><value>Couldn't open {0}: {1}</value></data>
   <data name="ConnLog_CopiedOne" xml:space="preserve"><value>Copied 1 entry to the clipboard.</value></data>
   <data name="Choice_HideToTray" xml:space="preserve"><value>Hide to tray</value></data>
   <data name="Choice_ExitAnyway" xml:space="preserve"><value>Exit anyway</value></data>
@@ -620,10 +584,6 @@
   <data name="Status_NotTheService_Detail" xml:space="preserve"><value>{0} is using the OpenNetLimit service's connection name, so nothing was sent to it. Close it, and if the service is stopped, start it from an administrator PowerShell with: Start-Service OpenNetLimit. A service run from source has to run as administrator.</value></data>
   <data name="Status_NotTheService_Program" xml:space="preserve"><value>{0} (process {1})</value></data>
   <data name="Status_NotTheService_Unnamed" xml:space="preserve"><value>Another program</value></data>
-  <data name="Settings_VirusTotalKeySaved" xml:space="preserve"><value>Key saved</value></data>
-  <data name="Settings_VirusTotalKeySavedOff" xml:space="preserve"><value>Key saved, lookups turned off</value></data>
-  <data name="Settings_VirusTotalKeyInEnvironment" xml:space="preserve"><value>Key in an environment variable, where every account on this PC can read it. Save it with: onl virustotal-key set</value></data>
-  <data name="Settings_VirusTotalNoKey" xml:space="preserve"><value>No key saved</value></data>
   <data name="RuleEditor_ResetDayLabel" xml:space="preserve"><value>Resets on day</value></data>
   <data name="RuleEditor_ResetDayShortMonth" xml:space="preserve"><value>or the last day of a shorter month</value></data>
   <data name="RuleEditor_ResetDaySummary" xml:space="preserve"><value>resets on day {0}</value></data>
@@ -681,18 +641,6 @@
   <data name="Process_CountHint" xml:space="preserve"><value>{0} processes. Open the row to see each one.</value></data>
   <data name="Processes_Column" xml:space="preserve"><value>Process</value></data>
   <data name="Processes_Automation" xml:space="preserve"><value>Processes of this app</value></data>
-  <data name="Update_Install" xml:space="preserve"><value>Update</value></data>
-  <data name="Update_Install_Tooltip" xml:space="preserve"><value>Downloads the setup from GitHub, checks it against the SHA-256 GitHub has for it and opens it. Windows asks for administrator rights.</value></data>
-  <data name="Update_Downloading" xml:space="preserve"><value>Downloading {0}%</value></data>
-  <data name="Update_Working" xml:space="preserve"><value>Downloading the update from GitHub…</value></data>
-  <data name="Update_Started" xml:space="preserve"><value>Setup for version {0} is open. Follow it to finish the update.</value></data>
-  <data name="Update_NotStarted" xml:space="preserve"><value>Setup needs administrator rights, so it didn't start. Nothing was changed.</value></data>
-  <data name="Update_TurnedOff" xml:space="preserve"><value>Updates are turned off on this PC. Nothing was downloaded.</value></data>
-  <data name="Update_NotNewer" xml:space="preserve"><value>GitHub's latest release is {0}, which isn't newer than the {1} you have. Nothing was downloaded.</value></data>
-  <data name="Update_NoCheckedSetup" xml:space="preserve"><value>The release has no {0} with a SHA-256 to check it by. Nothing was downloaded.</value></data>
-  <data name="Update_OtherAddress" xml:space="preserve"><value>GitHub pointed at an address outside this project's releases, so nothing was installed: {0}</value></data>
-  <data name="Update_Mismatch" xml:space="preserve"><value>The download's SHA-256 isn't the one GitHub has for it. It was deleted, and nothing was installed.</value></data>
-  <data name="Update_Failed" xml:space="preserve"><value>The update didn't work, and nothing was changed: {0}</value></data>
   <data name="Row_OverLimit" xml:space="preserve"><value>Over its limit: {0}</value></data>
   <data name="Row_OverLimitHint" xml:space="preserve"><value>It has moved data at least a quarter faster than its limit for 10 seconds or longer, so the limit isn't holding. To report it, save a diagnostics file with the button at the bottom of the window.</value></data>
   <data name="Connections_Close" xml:space="preserve"><value>Close</value></data>
@@ -807,8 +755,6 @@
   <data name="Caution_TurnOff_SmartByte" xml:space="preserve"><value>turn it off in the SmartByte app, or uninstall SmartByte under Apps in Windows Settings</value></data>
   <data name="Caution_TurnOff_LenovoVantage" xml:space="preserve"><value>turn off Network Boost in Lenovo Vantage, if your PC has it</value></data>
   <data name="Caution_TurnOff_cFosSpeed" xml:space="preserve"><value>turn off traffic shaping from the cFosSpeed icon by the clock</value></data>
-  <data name="Caution_VirusTotalKeyReadable" xml:space="preserve"><value>Every account on this PC can read the VirusTotal key in {0}. Save the key with "onl virustotal-key set" in an Administrator terminal, then remove the variable and restart the service.</value></data>
-  <data name="Caution_VirusTotalKeyReadableSaved" xml:space="preserve"><value>Every account on this PC can read the VirusTotal key in {0}. The service uses the saved key and ignores this one, so remove the variable.</value></data>
   <data name="ConnLog_RuleAskMode" xml:space="preserve"><value>Ask mode</value></data>
   <data name="DiagnoseWarning_Accounts" xml:space="preserve"><value>Could not read the names of the accounts on this PC, so look for them in the files before you share this: {0}</value></data>
   <data name="DiagnoseWarning_WindowsBuild" xml:space="preserve"><value>Could not read the Windows build: {0}</value></data>
@@ -844,9 +790,6 @@
   <data name="Profile_MenuAutomation" xml:space="preserve"><value>Profile options</value></data>
   <data name="Settings_Theme" xml:space="preserve"><value>Theme</value></data>
   <data name="Settings_Language" xml:space="preserve"><value>Language</value></data>
-  <data name="Settings_SectionUpdates" xml:space="preserve"><value>Updates</value></data>
-  <data name="Settings_UpdatesCheck" xml:space="preserve"><value>Check for new versions</value></data>
-  <data name="Settings_UpdatesManaged" xml:space="preserve"><value>Your organization decides whether new versions are checked for, so it can't be changed here.</value></data>
   <data name="Settings_SectionsAutomation" xml:space="preserve"><value>Settings sections</value></data>
   <data name="Setup_CheckAdminYes" xml:space="preserve"><value>This window has them.</value></data>
   <data name="Setup_CheckAdminNo" xml:space="preserve"><value>Not in this window, so changing limits will ask you to restart as administrator.</value></data>
@@ -875,4 +818,28 @@
   <data name="StartType_FixHint" xml:space="preserve"><value>Sets the OpenNetLimit service to start with Windows again. Windows asks for administrator rights first.</value></data>
   <data name="StartType_Fixed" xml:space="preserve"><value>The service will start with Windows again.</value></data>
   <data name="StartType_FixFailed" xml:space="preserve"><value>How the service starts didn't change. Windows says: {0}</value></data>
+  <data name="AlertEditor_Duration" xml:space="preserve"><value>Duration (s)</value></data>
+  <data name="AlertEditor_DurationHint" xml:space="preserve"><value>0 = instant. Checked every 5 s. A sustained alert combines workers of the same application.</value></data>
+  <data name="AlertEditor_BadDuration" xml:space="preserve"><value>Enter a whole number of seconds from 0 to 86400.</value></data>
+  <data name="Alerts_Sustained" xml:space="preserve"><value>{0} for {1} s</value></data>
+  <data name="Alert_SustainedNotice" xml:space="preserve"><value>{0}: {1} {2}; above threshold for {3} s.</value></data>
+  <data name="Mode_MonitorOnly" xml:space="preserve"><value>Monitor only</value></data>
+  <data name="Mode_MonitorHint" xml:space="preserve"><value>ETW monitoring only. Start the service without --monitor-only to enable limits.</value></data>
+  <data name="History_CustomRange" xml:space="preserve"><value>Dates (UTC, inclusive)</value></data>
+  <data name="History_StartDate" xml:space="preserve"><value>First day (UTC)</value></data>
+  <data name="History_EndDate" xml:space="preserve"><value>Last day (UTC, included)</value></data>
+  <data name="History_PeriodHint" xml:space="preserve"><value>24 hours includes the current hour and 23 previous hours, shown in local time. Days and months follow UTC and include today. Both dates in a custom range are included.</value></data>
+  <data name="History_InvalidRange" xml:space="preserve"><value>Choose both dates. The end date must be on or after the start date.</value></data>
+  <data name="History_ProgramInfo" xml:space="preserve"><value>Vendor / signature</value></data>
+  <data name="History_SignatureHint" xml:space="preserve"><value>Vendor as listed by the current file. Windows checks its embedded digital signature offline, without checking revocation or catalog signatures.</value></data>
+  <data name="History_Signed" xml:space="preserve"><value>Verified offline</value></data>
+  <data name="History_NoSignature" xml:space="preserve"><value>No embedded signature</value></data>
+  <data name="History_Unverified" xml:space="preserve"><value>Not verified</value></data>
+  <data name="History_NoPath" xml:space="preserve"><value>No path recorded</value></data>
+  <data name="History_Checking" xml:space="preserve"><value>Checking…</value></data>
+  <data name="History_FilePresent" xml:space="preserve"><value>File found</value></data>
+  <data name="History_FileMissing" xml:space="preserve"><value>File missing</value></data>
+  <data name="History_FileUnavailable" xml:space="preserve"><value>Unavailable</value></data>
+  <data name="History_LimitPath" xml:space="preserve"><value>Set a limit for {0}</value></data>
+  <data name="Setup_MonitorOnly" xml:space="preserve"><value>Monitor only (ETW): no WinDivert, limits or blocking</value></data>
 </root>

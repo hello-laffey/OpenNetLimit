@@ -61,6 +61,12 @@
                         </StackPanel>
                     </DockPanel>
                     <DockPanel Style="{StaticResource FormRow}">
+                        <TextBlock Text="{loc:Loc AlertEditor_Duration}" Style="{StaticResource RowLabel}"/>
+                        <TextBox x:Name="DurationBox" Width="110" HorizontalAlignment="Left"
+                                 AutomationProperties.Name="{loc:Loc AlertEditor_Duration}"/>
+                    </DockPanel>
+                    <TextBlock Text="{loc:Loc AlertEditor_DurationHint}" Style="{StaticResource RowHint}" TextWrapping="Wrap"/>
+                    <DockPanel Style="{StaticResource FormRow}">
                         <TextBlock Text="{loc:Loc AlertEditor_CooldownLabel}" Style="{StaticResource RowLabel}"/>
                         <StackPanel Orientation="Horizontal">
                             <TextBox x:Name="CooldownBox" Width="110" AutomationProperties.Name="{loc:Loc AlertEditor_CooldownLabel}"/>

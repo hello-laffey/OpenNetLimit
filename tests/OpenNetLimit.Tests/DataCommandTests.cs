@@ -48,26 +48,21 @@ public sealed class DataCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Remove_AsksForBothSavedKeysWhileTheServiceRuns_ThenStopsIt()
+    public async Task Remove_ClearsKeyWhileTheServiceRuns_ThenStopsIt()
     {
         await RunAsync(["remove"]);
 
-        Assert.Equal(["CLEAR_API_KEY, files there: True", "CLEAR_VIRUSTOTAL_KEY, files there: True", "stop, files there: True"], _steps);
+        Assert.Equal(["CLEAR_API_KEY, files there: True", "stop, files there: True"], _steps);
         Assert.Contains("no saved keys", _output.ToString());
     }
 
-    [Theory]
-    [InlineData("CLEAR_API_KEY", "an API key with `onl api-key set`", "VirusTotal")]
-    [InlineData("CLEAR_VIRUSTOTAL_KEY", "a VirusTotal key with `onl virustotal-key set`", "api-key")]
-    public async Task Remove_WhenTheServiceKeepsOneKey_RemovesTheRestAndNamesThatOne(string refused, string named, string notNamed)
+    [Fact]
+    public async Task Remove_WhenTheServiceRefusesToClearItsKey_StillRemovesDataAndWarns()
     {
-        _refused = refused;
-
+        _refused = "CLEAR_API_KEY";
         Assert.Equal(2, await RunAsync(["remove"]));
-
         Assert.False(Directory.Exists(_folder));
-        Assert.Contains(named, _error.ToString());
-        Assert.DoesNotContain(notNamed, _error.ToString());
+        Assert.Contains("an API key with `onl api-key set`", _error.ToString());
         Assert.Contains("it didn't", _error.ToString());
     }
 
@@ -158,7 +153,7 @@ public sealed class DataCommandTests : IDisposable
         Assert.Equal(2, await RunAsync(["remove"]));
 
         Assert.False(Directory.Exists(_folder));
-        Assert.Contains("an API key with `onl api-key set` or a VirusTotal key with `onl virustotal-key set`", _error.ToString());
+        Assert.Contains("an API key with `onl api-key set`", _error.ToString());
         Assert.Contains(reason, _error.ToString());
     }
 

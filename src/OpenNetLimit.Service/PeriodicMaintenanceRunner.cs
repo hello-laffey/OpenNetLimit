@@ -27,19 +27,17 @@ internal sealed class PeriodicMaintenanceRunner
 
     private static readonly TimeSpan FlowPurgeInterval = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan QuotaResetInterval = TimeSpan.FromMinutes(1);
-    private static readonly TimeSpan AlertInterval = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan AutoPauseInterval = TimeSpan.FromSeconds(2);
 
     private readonly ITrafficMonitor _trafficMonitor;
-    private readonly IFlowTracker _flowTracker;
     private readonly BandwidthAlertTracker _alertTracker;
     private readonly ControlPlaneState _controlPlane;
     private readonly string _statsDbPath;
-    private readonly Func<QuotaTracker?> _getQuotaTracker;
-    private readonly Func<RuleReconciler?> _getReconciler;
-    private readonly Action<bool> _saveQuotas;
-    private readonly DriverBlockWatch _driverBlockWatch;
-    private readonly Func<CancellationToken, Task>? _evaluateAutoPause;
+    private sealed record Enforcement(IFlowTracker Flows, Func<QuotaTracker?> Quotas,
+        Func<RuleReconciler?> Reconciler, Action<bool> SaveQuotas, DriverBlockWatch DriverBlockWatch,
+        Func<CancellationToken, Task>? EvaluateAutoPause);
+
+    private readonly Enforcement? _enforcement;
     private readonly ILogger _logger;
 
     private readonly object _statsDbLock = new();
@@ -75,17 +73,20 @@ internal sealed class PeriodicMaintenanceRunner
         UnsavedHistory? unsaved = null,
         Func<DateTime>? utcNow = null,
         Func<long>? tickMs = null)
+        : this(trafficMonitor, alertTracker, controlPlane, statsDbPath, logger, unsaved, utcNow, tickMs)
+    {
+        _enforcement = new(flowTracker, getQuotaTracker, getReconciler, saveQuotas, driverBlockWatch, evaluateAutoPause);
+    }
+
+    /// <summary>History and alerts alone. No driver checks, schedule, quotas or automatic pause.</summary>
+    public PeriodicMaintenanceRunner(ITrafficMonitor trafficMonitor, BandwidthAlertTracker alertTracker,
+        ControlPlaneState controlPlane, string statsDbPath, ILogger logger, UnsavedHistory? unsaved = null,
+        Func<DateTime>? utcNow = null, Func<long>? tickMs = null)
     {
         _trafficMonitor = trafficMonitor;
-        _flowTracker = flowTracker;
         _alertTracker = alertTracker;
         _controlPlane = controlPlane;
         _statsDbPath = statsDbPath;
-        _getQuotaTracker = getQuotaTracker;
-        _getReconciler = getReconciler;
-        _saveQuotas = saveQuotas;
-        _driverBlockWatch = driverBlockWatch;
-        _evaluateAutoPause = evaluateAutoPause;
         _logger = logger;
         _unsaved = unsaved ?? new UnsavedHistory();
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
@@ -116,14 +117,17 @@ internal sealed class PeriodicMaintenanceRunner
 
         _loops.Add(RunPeriodicAsync(StatsInterval, RecordStats, _logger, ct));
         _loops.Add(RunPeriodicAsync(CleanupCheckInterval, RemoveOldHistoryIfDue, _logger, ct));
-        _loops.Add(RunPeriodicAsync(FlowPurgeInterval, PurgeStaleFlows, _logger, ct));
-        _loops.Add(RunPeriodicAsync(QuotaTimerTick, UpdateQuotasIfDue, _logger, ct));
-        _loops.Add(RunScheduleLoopAsync(ct));
-        _loops.Add(RunPeriodicAsync(QuotaResetInterval, CheckQuotaResets, _logger, ct));
-        _loops.Add(RunPeriodicAsync(AlertInterval, UpdateAlerts, _logger, ct));
-        _loops.Add(_driverBlockWatch.RunAsync(ct));
-        if (_evaluateAutoPause is not null)
-            _loops.Add(RunPeriodicAsyncTask(AutoPauseInterval, _evaluateAutoPause, _logger, ct));
+        _loops.Add(RunPeriodicAsync(BandwidthAlertTracker.SampleInterval, UpdateAlerts, _logger, ct));
+
+        if (_enforcement is not { } enforcement)
+            return;
+        _loops.Add(RunPeriodicAsync(FlowPurgeInterval, () => PurgeStaleFlows(enforcement), _logger, ct));
+        _loops.Add(RunPeriodicAsync(QuotaTimerTick, () => UpdateQuotasIfDue(enforcement), _logger, ct));
+        _loops.Add(RunScheduleLoopAsync(enforcement, ct));
+        _loops.Add(RunPeriodicAsync(QuotaResetInterval, () => CheckQuotaResets(enforcement), _logger, ct));
+        _loops.Add(enforcement.DriverBlockWatch.RunAsync(ct));
+        if (enforcement.EvaluateAutoPause is { } evaluate)
+            _loops.Add(RunPeriodicAsyncTask(AutoPauseInterval, evaluate, _logger, ct));
     }
 
     public async Task StopAsync()
@@ -241,8 +245,9 @@ internal sealed class PeriodicMaintenanceRunner
         }
     }
 
-    private async Task RunScheduleLoopAsync(CancellationToken ct)
+    private async Task RunScheduleLoopAsync(Enforcement enforcement, CancellationToken ct)
     {
+        Action tick = () => OnScheduleTick(enforcement);
         try
         {
             while (!ct.IsCancellationRequested)
@@ -250,7 +255,7 @@ internal sealed class PeriodicMaintenanceRunner
                 var delay = UntilNextMinute(DateTime.Now);
                 if (delay > TimeSpan.Zero)
                     await Task.Delay(delay, ct).ConfigureAwait(false);
-                RunOnce(OnScheduleTick, _logger, ct);
+                RunOnce(tick, _logger, ct);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -258,14 +263,14 @@ internal sealed class PeriodicMaintenanceRunner
         }
     }
 
-    private void UpdateQuotasIfDue()
+    private void UpdateQuotasIfDue(Enforcement enforcement)
     {
         try
         {
-            if (_getQuotaTracker()?.UpdateIfDue() == true)
+            if (enforcement.Quotas()?.UpdateIfDue() == true)
             {
-                _getReconciler()?.ReconcileIfChanged();
-                _saveQuotas(true);
+                enforcement.Reconciler()?.ReconcileIfChanged();
+                enforcement.SaveQuotas(true);
             }
         }
         catch (Exception ex)
@@ -274,11 +279,11 @@ internal sealed class PeriodicMaintenanceRunner
         }
     }
 
-    private void OnScheduleTick()
+    private void OnScheduleTick(Enforcement enforcement)
     {
         try
         {
-            if (_getReconciler()?.ReconcileIfChanged() == true)
+            if (enforcement.Reconciler()?.ReconcileIfChanged() == true)
                 _logger.LogInformation("Rules reapplied: a schedule or quota changed which rules are in force");
         }
         catch (Exception ex)
@@ -287,16 +292,16 @@ internal sealed class PeriodicMaintenanceRunner
         }
     }
 
-    private void CheckQuotaResets()
+    private void CheckQuotaResets(Enforcement enforcement)
     {
         try
         {
-            int reset = _getQuotaTracker()?.ResetEndedPeriods() ?? 0;
+            int reset = enforcement.Quotas()?.ResetEndedPeriods() ?? 0;
             if (reset == 0)
                 return;
             _logger.LogInformation("{Count} quotas started over: their day, week or month ended", reset);
-            _getReconciler()?.Reconcile();
-            _saveQuotas(false);
+            enforcement.Reconciler()?.Reconcile();
+            enforcement.SaveQuotas(false);
         }
         catch (Exception ex)
         {
@@ -316,11 +321,11 @@ internal sealed class PeriodicMaintenanceRunner
         }
     }
 
-    private void PurgeStaleFlows()
+    private void PurgeStaleFlows(Enforcement enforcement)
     {
         try
         {
-            _flowTracker.PurgeStale(TimeSpan.FromMinutes(5));
+            enforcement.Flows.PurgeStale(TimeSpan.FromMinutes(5));
         }
         catch (Exception ex)
         {
@@ -453,6 +458,16 @@ internal sealed class PeriodicMaintenanceRunner
         : $" Some traffic from {Utc(dropped.First)} to {Utc(dropped.Last.AddHours(1))} is missing from the history: it couldn't be saved for so long that there was no more room to keep it.";
 
     private static string Utc(DateTime time) => time.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
+
+    public void BindHistoryRetention(StateFileStore stateStore)
+    {
+        _controlPlane.HistoryRetentionProvider = () => RetentionStatus;
+        _controlPlane.HistoryRetentionHandler = change =>
+        {
+            var before = stateStore.UpdateHistoryRetention(() => RetentionStatus.Retention, change, SetRetention);
+            return RetentionStatus with { Previous = before };
+        };
+    }
 
     /// <summary>How long history is kept now, and when what's older goes.</summary>
     public HistoryRetentionStatus RetentionStatus

@@ -1,21 +1,17 @@
 using System.Collections.Concurrent;
 using System.IO;
 using System.IO.Pipes;
-using System.Net;
 using System.Security.Principal;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using OpenNetLimit.Core.IPC;
 using OpenNetLimit.Core.Models;
 using OpenNetLimit.Engine.Monitoring;
 using OpenNetLimit.Engine.Rules;
 using OpenNetLimit.Service.Control;
-using OpenNetLimit.Service.Geo;
 using OpenNetLimit.Service.IPC;
 using OpenNetLimit.Service.Storage;
-using OpenNetLimit.Service.Plugins;
-using OpenNetLimit.Service.Security;
 using Xunit;
 
 namespace OpenNetLimit.Tests;
@@ -141,6 +137,7 @@ public class PipeServerTests
     [InlineData("ADD_RULE", """{"downloadBytesPerSecond":1024}""")]
     [InlineData("UPDATE_RULE", """{"id":"{rule}","processName":" "}""")]
     [InlineData("IMPORT_RULES", """[{"processName":"chrome"},{"action":1}]""")]
+    [InlineData("REPLACE_RULES", """[{"processName":"chrome"},{"action":1}]""")]
     public async Task RuleWithoutAProgram_IsRefusedWithAReason(string command, string payload)
     {
         var rules = new RuleEngine();
@@ -221,6 +218,38 @@ public class PipeServerTests
     }
 
     [Fact]
+    public async Task ReplaceRules_ReplacesTheOldSetInsteadOfMerging()
+    {
+        var rules = new RuleEngine();
+        rules.AddRule(new BandwidthRule { ProcessName = "steam" });
+        var server = CreateServer(rules, new RecordingLogger(), "unused");
+
+        var reply = await server.ProcessCommandAsync("REPLACE_RULES", """[{"processName":"chrome"}]""", CancellationToken.None);
+
+        Assert.Contains("\"ok\":true", reply);
+        Assert.Equal("chrome", Assert.Single(rules.GetAllRules()).ProcessName);
+    }
+
+    [Theory]
+    [InlineData("BACKUP")]
+    [InlineData("EXPORT_RULES")]
+    [InlineData("REPLACE_RULES")]
+    [InlineData("RESUME")]
+    [InlineData("CLOSE_CONNECTION")]
+    public async Task MonitorOnly_RefusesEnforcementAndIncompleteExports(string command)
+    {
+        var rules = new RuleEngine();
+        rules.AddRule(new BandwidthRule { ProcessName = "steam" });
+        var server = CreateServer(rules, new RecordingLogger(), "unused", new ControlPlaneState { MonitorOnly = true });
+
+        var reply = await server.ProcessCommandAsync(command, "[]", CancellationToken.None);
+
+        using var result = JsonDocument.Parse(reply);
+        Assert.Equal(ControlPlaneState.MonitorOnlyRefusal, result.RootElement.GetProperty("error").GetString());
+        Assert.Equal("steam", Assert.Single(rules.GetAllRules()).ProcessName);
+    }
+
+    [Fact]
     public async Task ImportWithANullRule_IsRefusedWithAReason()
     {
         // It threw a NullReferenceException, which dropped the client's connection.
@@ -241,6 +270,7 @@ public class PipeServerTests
     [InlineData("UPDATE_RULE", """{"id":"{rule}","processName":"steam"}""")]
     [InlineData("REMOVE_RULE", "{rule}")]
     [InlineData("IMPORT_RULES", """[{"processName":"steam"}]""")]
+    [InlineData("REPLACE_RULES", """[{"processName":"steam"}]""")]
     [InlineData("import_rules", """[{"processName":"steam"}]""")]
     [InlineData("ADD_ALERT_RULE", """{"processName":"steam","thresholdBytesPerSecond":1024}""")]
     [InlineData("UPDATE_ALERT_RULE", """{"id":"{alert}","processName":"steam","thresholdBytesPerSecond":1024}""")]
@@ -322,6 +352,60 @@ public class PipeServerTests
         finally
         {
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            foreach (var suffix in new[] { "", "-wal", "-shm" })
+                try { File.Delete(dbPath + suffix); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public async Task History_PathRankingAndChartsUseTheRequestedWindowAndLimit()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"onl_test_{Guid.NewGuid()}.db");
+        try
+        {
+            var now = new DateTime(2026, 12, 24, 10, 30, 0, DateTimeKind.Utc);
+            using var stats = new TrafficStatsDb(dbPath, () => now);
+            stats.RecordUsage(new TrafficUsageDelta
+            {
+                Timestamp = now,
+                Processes = [.. Enumerable.Range(1, 22).Select(i =>
+                    new ProcessUsageDelta((uint)i, "sync", i, 0, ProcessPath: $@"D:\{i}\sync.exe"))]
+            });
+            stats.RecordUsage(new TrafficUsageDelta
+            {
+                Timestamp = now.AddDays(-3),
+                Processes = [new ProcessUsageDelta(1, "sync", 700, 0, ProcessPath: @"D:\1\sync.exe"),
+                    new ProcessUsageDelta(2, "sync", 800, 0)]
+            });
+            var server = CreateServer(new RuleEngine(), new RecordingLogger(), "unused", new ControlPlaneState { StatsProvider = stats });
+            Task<string> Query(string command, string payload) => server.ProcessCommandAsync(command, payload, CancellationToken.None);
+
+            using var recent = System.Text.Json.JsonDocument.Parse(await Query("STATS_TOP", "1"));
+            Assert.Equal(22, recent.RootElement.GetArrayLength());
+            Assert.Equal(@"D:\22\sync.exe", recent.RootElement[0].GetProperty("processPath").GetString());
+            using var day = System.Text.Json.JsonDocument.Parse(await Query("STATS_TOP",
+                """{"from":"2026-12-21","to":"2026-12-21","limit":1}"""));
+            var legacy = Assert.Single(day.RootElement.EnumerateArray());
+            Assert.Equal("", legacy.GetProperty("processPath").GetString());
+            Assert.Equal(800, legacy.GetProperty("totalBytesReceived").GetInt64());
+
+            var selected = await Query("STATS_DAILY",
+                """{"from":"2026-12-21","to":"2026-12-21","processPath":"d:\\1\\sync.exe"}""");
+            Assert.Contains("\"bytesReceived\":700,", selected);
+            Assert.DoesNotContain("2026-12-24", selected);
+            var unknown = await Query("STATS_DAILY", """{"days":7,"process":"Sync.exe","processPath":""}""");
+            Assert.Contains("\"bytesReceived\":800,", unknown);
+            var csv = System.Text.Json.JsonSerializer.Deserialize<string>(await Query("STATS_HOURLY",
+                """{"hours":1,"processPath":"D:\\2\\sync.exe","csv":true}"""));
+            Assert.Contains("sync,2026-12-24T10,2,0,", csv);
+            Assert.DoesNotContain("2026-12-21", csv);
+
+            Assert.Contains("invalid limit", await Query("STATS_TOP", """{"limit":0}"""));
+            Assert.Contains("invalid date range", await Query("STATS_TOP", """{"from":"2026-12-24"}"""));
+            Assert.Contains("invalid date range", await Query("STATS_DAILY", """{"from":"2026-12-24","to":"2026-12-21"}"""));
+        }
+        finally
+        {
             foreach (var suffix in new[] { "", "-wal", "-shm" })
                 try { File.Delete(dbPath + suffix); } catch (IOException) { }
         }
@@ -720,7 +804,9 @@ public class PipeServerTests
             }
             catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException)
             {
-                return; // This PC doesn't share files, so nothing reaches the pipe that way.
+                // SMB may be disabled, or Windows may already have rejected the network logon.
+                Assert.Equal("[]", await SendOnce(pipeName, "RULES", cts.Token));
+                return;
             }
             string? answer = null;
             try
@@ -892,9 +978,7 @@ public class PipeServerTests
             rules,
             alerts ?? new BandwidthAlertTracker(monitor),
             controlPlane ?? new ControlPlaneState(),
-            new UnusedVerifier(),
-            new UnusedGeoIpResolver(),
-            new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance),
+            LocalMmdbGeoIpResolverTests.Disabled,
             logger)
         {
             PipeName = pipeName,
@@ -971,23 +1055,5 @@ public class PipeServerTests
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
             Func<TState, Exception?, string> formatter) => Messages.Enqueue(formatter(state, exception));
-    }
-
-    private sealed class UnusedVerifier : IProcessVerifier
-    {
-        public Task<ProcessVerificationInfo> VerifyFileAsync(string processPath, CancellationToken ct = default) =>
-            throw new NotSupportedException();
-
-        public IReadOnlyList<ProcessVerificationInfo> GetCachedResults() => [];
-    }
-
-    private sealed class UnusedGeoIpResolver : IGeoIpResolver
-    {
-        public Task<GeoIpInfo> ResolveAsync(IPAddress ipAddress, CancellationToken ct = default) =>
-            throw new NotSupportedException();
-
-        public GeoIpInfo? GetCached(IPAddress ipAddress) => null;
-
-        public IReadOnlyList<GeoIpInfo> GetCachedResults() => [];
     }
 }

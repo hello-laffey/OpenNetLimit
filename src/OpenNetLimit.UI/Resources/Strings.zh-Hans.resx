@@ -85,7 +85,7 @@
   <data name="Setup_ReadyBodySecondary" xml:space="preserve"><value>在应用所在行直接输入限速，或右键查看更多选项。关闭窗口后，OpenNetLimit 可以留在系统托盘中。</value></data>
   <data name="Setup_ReadyHint" xml:space="preserve"><value>点击「完成」打开主窗口。</value></data>
   <data name="Setup_ReadyTitle" xml:space="preserve"><value>准备就绪</value></data>
-  <data name="Setup_RequirementsAntivirus" xml:space="preserve"><value>部分杀毒软件会拦截 WinDivert 驱动。如果遇到，请为它添加例外。</value></data>
+  <data name="Setup_RequirementsAntivirus" xml:space="preserve"><value>只有限速和阻断需要 WinDivert 驱动。若安全软件拦截了驱动，可改用「仅监控」，无需关闭防护。</value></data>
   <data name="Setup_RequirementsStorage" xml:space="preserve"><value>规则、历史和日志保存在本机的这个文件夹：</value></data>
   <data name="Setup_RequirementsTitle" xml:space="preserve"><value>运行要求</value></data>
   <data name="Setup_Title" xml:space="preserve"><value>设置 OpenNetLimit</value></data>
@@ -108,9 +108,6 @@
   <data name="StatusBar_RecentAlerts" xml:space="preserve"><value>最近告警：{0}</value></data>
   <data name="Theme_Dark" xml:space="preserve"><value>深色</value></data>
   <data name="Theme_Light" xml:space="preserve"><value>浅色</value></data>
-  <data name="Updates_Tooltip" xml:space="preserve"><value>每天在 GitHub 检查一次新版本。选择「更新」之前不会下载任何内容。</value></data>
-  <data name="Update_Available" xml:space="preserve"><value>有新版本 {0} 可用</value></data>
-  <data name="Update_Available_Tooltip" xml:space="preserve"><value>打开发布页面</value></data>
   <data name="Diagnose_Button" xml:space="preserve"><value>诊断文件</value></data>
   <data name="Diagnose_Tooltip" xml:space="preserve"><value>将服务、驱动和 Windows 的详细信息保存为 .zip 文件，方便附在问题报告里，然后在所在文件夹中显示。应用名称、地址和密钥不会包含在内。</value></data>
   <data name="Diagnose_Working" xml:space="preserve"><value>正在生成诊断文件…</value></data>
@@ -458,8 +455,7 @@
   <data name="Settings_UnitBits" xml:space="preserve"><value>比特每秒（bps、Kbps、Mbps）</value></data>
   <data name="Settings_SectionBehavior" xml:space="preserve"><value>托盘与启动</value></data>
   <data name="Settings_SectionIntegrations" xml:space="preserve"><value>服务与集成</value></data>
-  <data name="Settings_VirusTotalLabel" xml:space="preserve"><value>VirusTotal</value></data>
-  <data name="Settings_GeoIpLabel" xml:space="preserve"><value>GeoIP</value></data>
+  <data name="Settings_GeoIpLabel" xml:space="preserve"><value>离线 GeoIP</value></data>
   <data name="Settings_GeoIpFailed" xml:space="preserve"><value>国家/地区数据库加载失败，按国家/地区的规则不会生效</value></data>
   <data name="Settings_ApiKeyLabel" xml:space="preserve"><value>REST API 密钥</value></data>
   <data name="Settings_RetentionLabel" xml:space="preserve"><value>流量历史</value></data>
@@ -471,7 +467,7 @@
   <data name="Settings_RetentionDays" xml:space="preserve"><value>{0} 天</value></data>
   <data name="Settings_IntegrationsNote" xml:space="preserve"><value>这些需要在服务端设置，因此本窗口不会显示任何密钥。</value></data>
   <data name="Settings_RestApiOn" xml:space="preserve"><value>本机 REST API，供本机脚本使用</value></data>
-  <data name="Settings_RestApiHint" xml:space="preserve"><value>本应用和 onl 不需要它。关闭后，重启也会保持关闭。</value></data>
+  <data name="Settings_RestApiHint" xml:space="preserve"><value>默认关闭。开启后仅允许本机连接。使用本应用和 onl 无需开启此接口。</value></data>
   <data name="Settings_RestApiOffByEnvironment" xml:space="preserve"><value>服务环境中的 OPENNETLIMIT_API_DISABLED 使其保持关闭。</value></data>
   <data name="AutoPause_PausedDetail" xml:space="preserve"><value>检测到 {0} 运行，已自动暂停。</value></data>
   <data name="AutoPause_Started_Title" xml:space="preserve"><value>已为游戏暂停</value></data>
@@ -507,41 +503,10 @@
   <data name="Rules_ProfileAll" xml:space="preserve"><value>全部配置</value></data>
   <data name="RuleEditor_ProfileLabel" xml:space="preserve"><value>配置文件</value></data>
   <data name="RuleEditor_ProfileHint" xml:space="preserve"><value>所有配置文件，或仅在所选配置文件启用时生效。</value></data>
-  <data name="Menu_WhenTransferFinishes" xml:space="preserve"><value>传输完成后…</value></data>
-  <data name="PowerWatch_DialogTitle" xml:space="preserve"><value>传输完成后执行</value></data>
-  <data name="PowerWatch_DialogSubtitle" xml:space="preserve"><value>{0} 传输完成后让电脑睡眠、休眠或关机。</value></data>
-  <data name="PowerWatch_ActionLabel" xml:space="preserve"><value>然后</value></data>
-  <data name="PowerWatch_ActionSleep" xml:space="preserve"><value>睡眠</value></data>
-  <data name="PowerWatch_ActionHibernate" xml:space="preserve"><value>休眠</value></data>
-  <data name="PowerWatch_ActionShutdown" xml:space="preserve"><value>关机</value></data>
-  <data name="PowerWatch_ThresholdLabel" xml:space="preserve"><value>低于此速率视为完成</value></data>
-  <data name="PowerWatch_QuietMinutesLabel" xml:space="preserve"><value>至少持续</value></data>
-  <data name="PowerWatch_MinutesUnit" xml:space="preserve"><value>分钟</value></data>
-  <data name="PowerWatch_Hint" xml:space="preserve"><value>先等应用速率超过该值才开始；如果传输恢复，会重新计时。最后 60 秒会重新显示窗口，方便你取消。</value></data>
-  <data name="PowerWatch_StartButton" xml:space="preserve"><value>开始等待</value></data>
-  <data name="PowerWatch_BadThreshold" xml:space="preserve"><value>请输入 1 KB/s 到 1 GB/s 之间的速度，如 50 或 2 Mbps。</value></data>
-  <data name="PowerWatch_BadMinutes" xml:space="preserve"><value>请输入 1 到 240 之间的整数分钟。</value></data>
-  <data name="PowerWatch_BannerWaiting" xml:space="preserve"><value>{0} 传输完成后{2}。先等它的速率高于 {1}。</value></data>
-  <data name="PowerWatch_BannerArmed" xml:space="preserve"><value>{0} 传输完成后{1}：速率低于 {3} 持续 {2} 分钟即执行。</value></data>
-  <data name="PowerWatch_BannerCountdown" xml:space="preserve"><value>{0} 似乎已传输完成，将在 {2} 后{1}。</value></data>
-  <data name="PowerWatch_EditButton" xml:space="preserve"><value>编辑</value></data>
-  <data name="PowerWatch_CancelButton" xml:space="preserve"><value>取消</value></data>
-  <data name="PowerWatch_FinalWarningTitle" xml:space="preserve"><value>传输已完成</value></data>
-  <data name="PowerWatch_FinalWarningBody" xml:space="preserve"><value>{0} 似乎已传输完成，将在 {2} 后{1}，除非你取消。</value></data>
-  <data name="PowerWatch_FailedTitle" xml:space="preserve"><value>无法让电脑关机或睡眠</value></data>
   <data name="RuleEditor_StartTimeAutomation" xml:space="preserve"><value>开始时间</value></data>
   <data name="RuleEditor_EndTimeAutomation" xml:space="preserve"><value>结束时间</value></data>
   <data name="RuleEditor_QuotaPeriodAutomation" xml:space="preserve"><value>流量上限周期</value></data>
   <data name="RuleEditor_AddNetworkDisabledHint" xml:space="preserve"><value>服务尚未报告此电脑所在的网络。</value></data>
-  <data name="PowerWatch_EditAutomation" xml:space="preserve"><value>编辑传输完成操作</value></data>
-  <data name="PowerWatch_CancelAutomation" xml:space="preserve"><value>取消传输完成操作</value></data>
-  <data name="PowerWatch_CloseWarningTitle" xml:space="preserve"><value>在传输完成前退出？</value></data>
-  <data name="PowerWatch_CloseWarningMessage" xml:space="preserve"><value>OpenNetLimit 正在等待传输完成，以便让电脑关机或睡眠。如果退出，就不会执行。</value></data>
-  <data name="PowerWatch_MenuDisabledHint" xml:space="preserve"><value>请在服务已连接时选择单个应用。</value></data>
-  <data name="PowerWatch_SleepFailed" xml:space="preserve"><value>Windows 无法进入睡眠模式。</value></data>
-  <data name="PowerWatch_HibernateFailed" xml:space="preserve"><value>Windows 无法进入休眠模式（系统可能未启用休眠）。</value></data>
-  <data name="PowerWatch_ShutdownStartFailed" xml:space="preserve"><value>无法启动 Windows 关机。</value></data>
-  <data name="PowerWatch_ShutdownExitFailed" xml:space="preserve"><value>Windows 关机失败（退出代码 {0}）。</value></data>
   <data name="Settings_InvalidServiceResponse" xml:space="preserve"><value>服务返回了 OpenNetLimit 无法读取的内容。</value></data>
   <data name="Settings_StartupWriteFailed" xml:space="preserve"><value>无法更新 Windows 登录自启动设置。</value></data>
   <data name="Rules_InactiveProfile" xml:space="preserve"><value>其他配置</value></data>
@@ -571,7 +536,6 @@
   <data name="SetLimit_UploadAutomationBits" xml:space="preserve"><value>上传限速（Kbps）</value></data>
   <data name="RuleEditor_NeedThrottleBits" xml:space="preserve"><value>请输入大于 0 的降速目标速度：以 Kbps 为单位的整数，如 1500，或 2.5 MB/s 这样的速度。</value></data>
   <data name="AlertEditor_NeedThresholdBits" xml:space="preserve"><value>请输入大于 0 的速度：以 Kbps 为单位的整数，如 1500，或 2.5 MB/s 这样的速度。</value></data>
-  <data name="PowerWatch_BadThresholdBits" xml:space="preserve"><value>请输入 1 Kbps 到 8.5 Gbps 之间的速度，如 400 或 1 MB/s。</value></data>
   <data name="Empty_NotConnected" xml:space="preserve"><value>尚未连接到 OpenNetLimit 服务，暂无内容可显示。服务恢复后会自动填充。</value></data>
   <data name="Edit_NotConnected" xml:space="preserve"><value>连接到 OpenNetLimit 服务后才能更改。</value></data>
   <data name="Metric_Waiting" xml:space="preserve"><value>正在等待服务</value></data>
@@ -584,7 +548,7 @@
   <data name="Profile_Created" xml:space="preserve"><value>已新建配置文件「{0}」并切换到它。</value></data>
   <data name="Profile_Deleted" xml:space="preserve"><value>已删除配置文件「{0}」。它的规则会保留，但不再生效。</value></data>
   <data name="Profile_Restored" xml:space="preserve"><value>已恢复配置文件「{0}」。</value></data>
-  <data name="Update_OpenFailed" xml:space="preserve"><value>无法打开 {0}：{1}</value></data>
+  <data name="DriverWarning_OpenFailed" xml:space="preserve"><value>无法打开 {0}：{1}</value></data>
   <data name="ConnLog_CopiedOne" xml:space="preserve"><value>已将 1 条记录复制到剪贴板。</value></data>
   <data name="Choice_HideToTray" xml:space="preserve"><value>隐藏到托盘</value></data>
   <data name="Choice_ExitAnyway" xml:space="preserve"><value>仍然退出</value></data>
@@ -621,10 +585,6 @@
   <data name="Status_NotTheService_Detail" xml:space="preserve"><value>{0} 正在占用 OpenNetLimit 服务的连接名称，因此没有向它发送任何内容。请关闭它；若服务已停止，请以管理员身份打开 PowerShell 执行：Start-Service OpenNetLimit。从源代码运行的服务必须以管理员身份运行。</value></data>
   <data name="Status_NotTheService_Program" xml:space="preserve"><value>{0}（进程 {1}）</value></data>
   <data name="Status_NotTheService_Unnamed" xml:space="preserve"><value>另一个程序</value></data>
-  <data name="Settings_VirusTotalKeySaved" xml:space="preserve"><value>已保存密钥</value></data>
-  <data name="Settings_VirusTotalKeySavedOff" xml:space="preserve"><value>已保存密钥，查询已关闭</value></data>
-  <data name="Settings_VirusTotalKeyInEnvironment" xml:space="preserve"><value>密钥位于环境变量中，本机的任何账户都能读取。请改用以下命令保存：onl virustotal-key set</value></data>
-  <data name="Settings_VirusTotalNoKey" xml:space="preserve"><value>未保存密钥</value></data>
   <data name="RuleEditor_ResetDayLabel" xml:space="preserve"><value>每月重置日</value></data>
   <data name="RuleEditor_ResetDayShortMonth" xml:space="preserve"><value>当月没有这一天时，在最后一天重置</value></data>
   <data name="RuleEditor_ResetDaySummary" xml:space="preserve"><value>每月 {0} 日重置</value></data>
@@ -682,18 +642,6 @@
   <data name="Process_CountHint" xml:space="preserve"><value>{0} 个进程。展开此行可查看每个进程。</value></data>
   <data name="Processes_Column" xml:space="preserve"><value>进程</value></data>
   <data name="Processes_Automation" xml:space="preserve"><value>此应用的进程</value></data>
-  <data name="Update_Install" xml:space="preserve"><value>更新</value></data>
-  <data name="Update_Install_Tooltip" xml:space="preserve"><value>从 GitHub 下载安装程序，用 GitHub 提供的 SHA-256 核对后打开。Windows 会请求管理员权限。</value></data>
-  <data name="Update_Downloading" xml:space="preserve"><value>正在下载 {0}%</value></data>
-  <data name="Update_Working" xml:space="preserve"><value>正在从 GitHub 下载更新…</value></data>
-  <data name="Update_Started" xml:space="preserve"><value>版本 {0} 的安装程序已打开。按提示操作即可完成更新。</value></data>
-  <data name="Update_NotStarted" xml:space="preserve"><value>安装程序需要管理员权限，因此没有启动。未做任何更改。</value></data>
-  <data name="Update_TurnedOff" xml:space="preserve"><value>本机已关闭更新。未下载任何内容。</value></data>
-  <data name="Update_NotNewer" xml:space="preserve"><value>GitHub 上的最新版本是 {0}，并不比你现有的 {1} 新。未下载任何内容。</value></data>
-  <data name="Update_NoCheckedSetup" xml:space="preserve"><value>该版本没有附带 SHA-256 可供核对的 {0}。未下载任何内容。</value></data>
-  <data name="Update_OtherAddress" xml:space="preserve"><value>GitHub 指向了本项目发布页以外的地址，因此未安装任何内容：{0}</value></data>
-  <data name="Update_Mismatch" xml:space="preserve"><value>下载文件的 SHA-256 与 GitHub 提供的不一致。文件已删除，未安装任何内容。</value></data>
-  <data name="Update_Failed" xml:space="preserve"><value>更新未成功，未做任何更改：{0}</value></data>
   <data name="Row_OverLimit" xml:space="preserve"><value>超过限速：{0}</value></data>
   <data name="Row_OverLimitHint" xml:space="preserve"><value>它的速度已超过限速四分之一以上，持续至少 10 秒，说明限速没有生效。如需反馈，请用窗口底部的「诊断文件」按钮保存诊断文件。</value></data>
   <data name="Connections_Close" xml:space="preserve"><value>关闭</value></data>
@@ -808,8 +756,6 @@
   <data name="Caution_TurnOff_SmartByte" xml:space="preserve"><value>在 SmartByte 应用中将其关闭，或在 Windows「设置」的「应用」中卸载 SmartByte</value></data>
   <data name="Caution_TurnOff_LenovoVantage" xml:space="preserve"><value>在 Lenovo Vantage 中关闭「Network Boost」（如果你的电脑有此功能）</value></data>
   <data name="Caution_TurnOff_cFosSpeed" xml:space="preserve"><value>通过时钟旁的 cFosSpeed 图标关闭流量整形</value></data>
-  <data name="Caution_VirusTotalKeyReadable" xml:space="preserve"><value>本机的任何账户都能读取 {0} 中的 VirusTotal 密钥。请在管理员终端中用「onl virustotal-key set」保存密钥，然后删除该变量并重启服务。</value></data>
-  <data name="Caution_VirusTotalKeyReadableSaved" xml:space="preserve"><value>本机的任何账户都能读取 {0} 中的 VirusTotal 密钥。服务使用已保存的密钥并忽略此密钥，因此请删除该变量。</value></data>
   <data name="ConnLog_RuleAskMode" xml:space="preserve"><value>询问模式</value></data>
   <data name="DiagnoseWarning_Accounts" xml:space="preserve"><value>无法读取此电脑上的账户名称，分享前请先在文件中查找这些名称：{0}</value></data>
   <data name="DiagnoseWarning_WindowsBuild" xml:space="preserve"><value>无法读取 Windows 版本号：{0}</value></data>
@@ -845,9 +791,6 @@
   <data name="Profile_MenuAutomation" xml:space="preserve"><value>配置文件选项</value></data>
   <data name="Settings_Theme" xml:space="preserve"><value>主题</value></data>
   <data name="Settings_Language" xml:space="preserve"><value>语言</value></data>
-  <data name="Settings_SectionUpdates" xml:space="preserve"><value>更新</value></data>
-  <data name="Settings_UpdatesCheck" xml:space="preserve"><value>检查新版本</value></data>
-  <data name="Settings_UpdatesManaged" xml:space="preserve"><value>是否检查新版本由你的组织决定，无法在此更改。</value></data>
   <data name="Settings_SectionsAutomation" xml:space="preserve"><value>设置分区</value></data>
   <data name="Setup_CheckAdminYes" xml:space="preserve"><value>当前窗口已具有管理员权限。</value></data>
   <data name="Setup_CheckAdminNo" xml:space="preserve"><value>当前窗口没有，更改限速时需要以管理员身份重新启动。</value></data>
@@ -876,4 +819,28 @@
   <data name="StartType_FixHint" xml:space="preserve"><value>将 OpenNetLimit 服务恢复为随 Windows 启动。Windows 会先请求管理员权限。</value></data>
   <data name="StartType_Fixed" xml:space="preserve"><value>服务将再次随 Windows 启动。</value></data>
   <data name="StartType_FixFailed" xml:space="preserve"><value>服务的启动方式没有改变。Windows 提示：{0}</value></data>
+  <data name="AlertEditor_Duration" xml:space="preserve"><value>持续秒数</value></data>
+  <data name="AlertEditor_DurationHint" xml:space="preserve"><value>0 表示立即提醒。每 5 秒检查一次；持续告警按程序路径合并多个进程的速率。</value></data>
+  <data name="AlertEditor_BadDuration" xml:space="preserve"><value>请输入 0 到 86400 之间的整数秒数。</value></data>
+  <data name="Alerts_Sustained" xml:space="preserve"><value>{0}，持续 {1} 秒</value></data>
+  <data name="Alert_SustainedNotice" xml:space="preserve"><value>{0}：{1}速率 {2}，已连续 {3} 秒达到告警阈值。</value></data>
+  <data name="Mode_MonitorOnly" xml:space="preserve"><value>仅监控</value></data>
+  <data name="Mode_MonitorHint" xml:space="preserve"><value>当前使用 ETW 监控，不能限速或阻断。请移除服务的 --monitor-only 参数并重启服务。</value></data>
+  <data name="History_CustomRange" xml:space="preserve"><value>自定义日期（UTC，含首尾）</value></data>
+  <data name="History_StartDate" xml:space="preserve"><value>开始日期（UTC，含当天）</value></data>
+  <data name="History_EndDate" xml:space="preserve"><value>结束日期（UTC，含当天）</value></data>
+  <data name="History_PeriodHint" xml:space="preserve"><value>24 小时包含当前小时和之前 23 个小时，图表按本地时间显示。按天或按月统计以 UTC 为准，包含今天。自定义日期范围包含起止两天。</value></data>
+  <data name="History_InvalidRange" xml:space="preserve"><value>请选择起止日期，结束日期不能早于开始日期。</value></data>
+  <data name="History_ProgramInfo" xml:space="preserve"><value>厂商 / 数字签名</value></data>
+  <data name="History_SignatureHint" xml:space="preserve"><value>厂商来自当前文件的版本信息。Windows 离线验证文件的内嵌数字签名，不检查证书吊销状态或目录签名。</value></data>
+  <data name="History_Signed" xml:space="preserve"><value>离线验证通过</value></data>
+  <data name="History_NoSignature" xml:space="preserve"><value>无内嵌签名</value></data>
+  <data name="History_Unverified" xml:space="preserve"><value>未通过验证</value></data>
+  <data name="History_NoPath" xml:space="preserve"><value>未记录路径</value></data>
+  <data name="History_Checking" xml:space="preserve"><value>检查中…</value></data>
+  <data name="History_FilePresent" xml:space="preserve"><value>文件存在</value></data>
+  <data name="History_FileMissing" xml:space="preserve"><value>文件缺失</value></data>
+  <data name="History_FileUnavailable" xml:space="preserve"><value>无法检查</value></data>
+  <data name="History_LimitPath" xml:space="preserve"><value>为此路径设置限速：{0}</value></data>
+  <data name="Setup_MonitorOnly" xml:space="preserve"><value>仅监控（ETW）：不加载 WinDivert，不限速或阻断</value></data>
 </root>

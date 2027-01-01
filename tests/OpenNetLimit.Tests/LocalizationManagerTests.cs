@@ -128,8 +128,7 @@ public class LocalizationManagerTests
             try
             {
                 LocalizationManager.SetCulture("es", save: false);
-                var dialog = new SettingsDialog(new UiPreferencesData(), startMinimized: false, diagnostics: null,
-                    updatesEnabled: true, canChangeUpdates: true);
+                var dialog = new SettingsDialog(new UiPreferencesData(), startMinimized: false, diagnostics: null);
 
                 Assert.Equal(["English", "Español", LocalizationManager.LanguageName("zh-Hans"), "한국어"],
                     dialog.LanguageCombo.Items.Cast<object>().Select(item => item.ToString()));
@@ -138,13 +137,11 @@ public class LocalizationManagerTests
 
                 dialog.LanguageCombo.SelectedIndex = 2;
                 dialog.ThemeCombo.SelectedItem = new SettingsDialog.ThemeChoice(AppTheme.Light);
-                dialog.UpdatesCheck.IsChecked = false;
                 Assert.True(dialog.TakeResults());
 
                 // Nothing changes until the window that opened Settings applies what it gives.
                 Assert.Equal("es", LocalizationManager.CurrentCultureCode);
-                Assert.Equal(("zh-Hans", AppTheme.Light, (bool?)false),
-                    (dialog.ResultCultureCode, dialog.ResultTheme, dialog.ResultUpdatesEnabled));
+                Assert.Equal(("zh-Hans", AppTheme.Light), (dialog.ResultCultureCode, dialog.ResultTheme));
                 dialog.Close();
             }
             finally

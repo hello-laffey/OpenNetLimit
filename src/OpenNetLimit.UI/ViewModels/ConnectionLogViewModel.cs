@@ -351,59 +351,12 @@ public sealed class ConnectionLogViewModel : INotifyPropertyChanged
         NoticeRaised?.Invoke(new Notice(StatusMessage, IsError: true));
     }
 
-    internal void ApplyMarketingFixture()
-    {
-        var now = DateTime.UtcNow;
-        ReplaceEntries(
-        [
-            new ConnectionLogRow
-            {
-                Sequence = 3,
-                TimestampUtc = now.AddSeconds(-4),
-                ProcessId = 4120,
-                ProcessName = "telemetry-agent",
-                Action = "Blocked",
-                Protocol = "TCP",
-                LocalEndpoint = "192.168.1.24:54812",
-                RemoteEndpoint = "203.0.113.42:443",
-                RemoteDomain = "metrics.example.net",
-                RuleName = "Block telemetry"
-            },
-            new ConnectionLogRow
-            {
-                Sequence = 2,
-                TimestampUtc = now.AddSeconds(-18),
-                ProcessId = 8840,
-                ProcessName = "updater",
-                Action = "Waiting",
-                Protocol = "TCP",
-                LocalEndpoint = "192.168.1.24:54790",
-                RemoteEndpoint = "198.51.100.17:443",
-                RemoteDomain = "updates.example.org",
-                RuleName = "Ask mode"
-            },
-            new ConnectionLogRow
-            {
-                Sequence = 1,
-                TimestampUtc = now.AddSeconds(-35),
-                ProcessId = 3204,
-                ProcessName = "steam",
-                Action = "Established",
-                Protocol = "TCP",
-                LocalEndpoint = "192.168.1.24:54601",
-                RemoteEndpoint = "192.0.2.88:443",
-                RemoteDomain = "cdn.steamstatic.com",
-                RuleName = string.Empty
-            }
-        ]);
-    }
-
     /// <summary>
     /// Why no rows show: no service, nothing seen yet, or nothing that fits the filter. Null while
     /// rows show or the first ones are on their way.
     /// </summary>
     public string? EmptyMessage => HasVisibleEntries ? null
-        : !_isConnected() && !MarketingCapture.IsEnabled ? LocalizationManager.Text("Empty_NotConnected")
+        : !_isConnected() ? LocalizationManager.Text("Empty_NotConnected")
         : Entries.Count > 0 ? LocalizationManager.Text("ConnLog_Empty")
         : _loaded ? LocalizationManager.Text("ConnLog_EmptyYet")
         : null;

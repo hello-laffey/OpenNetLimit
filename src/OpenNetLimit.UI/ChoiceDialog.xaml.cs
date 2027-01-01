@@ -9,12 +9,12 @@ namespace OpenNetLimit.UI;
 /// </summary>
 public partial class ChoiceDialog : Window
 {
-    private ChoiceDialog(string questionKey, string messageKey, bool canHide)
+    private ChoiceDialog(bool canHide)
     {
         LocalizationManager.ApplyFlowDirection(this);
         InitializeComponent();
-        QuestionText.Text = LocalizationManager.Text(questionKey);
-        MessageText.Text = LocalizationManager.Text(messageKey);
+        QuestionText.Text = LocalizationManager.Text("Ask_CloseWarningTitle");
+        MessageText.Text = LocalizationManager.Text("Ask_CloseWarningMessage");
         TrayButton.Visibility = canHide ? Visibility.Visible : Visibility.Collapsed;
         var safest = canHide ? TrayButton : CancelButton;
         safest.IsDefault = true;
@@ -24,15 +24,10 @@ public partial class ChoiceDialog : Window
     public WindowCloseAction Choice { get; private set; } = WindowCloseAction.Cancel;
 
     /// <summary>The window is closing while Ask mode is on.</summary>
-    public static ChoiceDialog ForAskMode() => new("Ask_CloseWarningTitle", "Ask_CloseWarningMessage", canHide: true);
+    public static ChoiceDialog ForAskMode() => new(canHide: true);
 
     /// <summary>Exit was picked in the tray menu, where hiding to the tray is no answer.</summary>
-    public static ChoiceDialog ForAskModeFromTray() => new("Ask_CloseWarningTitle", "Ask_CloseWarningMessage", canHide: false);
-
-    /// <summary>The window is closing while a transfer is being watched.</summary>
-    public static ChoiceDialog ForPowerWatch() => new("PowerWatch_CloseWarningTitle", "PowerWatch_CloseWarningMessage", canHide: true);
-
-    public static ChoiceDialog ForPowerWatchFromTray() => new("PowerWatch_CloseWarningTitle", "PowerWatch_CloseWarningMessage", canHide: false);
+    public static ChoiceDialog ForAskModeFromTray() => new(canHide: false);
 
     /// <summary>Shows it over the owner, or in the middle of the screen while the owner is in the tray.</summary>
     public WindowCloseAction Ask(Window owner)

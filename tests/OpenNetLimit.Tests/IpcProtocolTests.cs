@@ -13,7 +13,6 @@ public class IpcProtocolTests
     [InlineData("STATUS")]
     [InlineData("ALERT_RULES")]
     [InlineData("ALERT_EVENTS")]
-    [InlineData("PLUGINS")]
     public void ReadCommands_AreValid(string command)
     {
         Assert.True(IpcProtocol.IsValidCommand(command));
@@ -24,18 +23,17 @@ public class IpcProtocolTests
     [InlineData("ADD_RULE")]
     [InlineData("REMOVE_RULE")]
     [InlineData("UPDATE_RULE")]
-    [InlineData("VERIFY_PROCESS")]
+    [InlineData("IMPORT_RULES")]
+    [InlineData("REPLACE_RULES")]
     [InlineData("GEOIP")]
     [InlineData("ADD_ALERT_RULE")]
     [InlineData("UPDATE_ALERT_RULE")]
     [InlineData("REMOVE_ALERT_RULE")]
-    [InlineData("RELOAD_PLUGINS")]
     [InlineData("PAUSE")]
     [InlineData("RESUME")]
     [InlineData("SET_API_KEY")]
     [InlineData("CLEAR_API_KEY")]
-    [InlineData("SET_VIRUSTOTAL_KEY")]
-    [InlineData("CLEAR_VIRUSTOTAL_KEY")]
+    [InlineData("SET_REST_API")]
     public void WriteCommands_AreValid_AndRequireAdmin(string command)
     {
         Assert.True(IpcProtocol.IsValidCommand(command));

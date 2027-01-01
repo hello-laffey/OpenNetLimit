@@ -88,11 +88,12 @@ internal static class SetupCheck
     }
 
     /// <summary>Runs Install-Service.ps1 as administrator, hidden. Null when it can't be started.</summary>
-    internal static ProcessStartInfo? BuildInstallStartInfo(string script)
+    internal static ProcessStartInfo? BuildInstallStartInfo(string script, bool monitorOnly)
     {
+        List<string> arguments = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script];
+        if (monitorOnly) arguments.Add("-MonitorOnly");
         var startInfo = UiPreferences.BuildElevationStartInfo(
-            Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
-            ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script]);
+            Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"), arguments);
         if (startInfo is not null)
             startInfo.WindowStyle = ProcessWindowStyle.Hidden;
         return startInfo;

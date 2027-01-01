@@ -7,12 +7,8 @@ public sealed class RestApiOptions
 {
     public const string DefaultUrl = "http://127.0.0.1:47719/";
 
-    public bool Enabled { get; init; } = true;
-    public IReadOnlyList<string> Urls { get; init; } = [DefaultUrl];
-    public bool RemoteEnabled { get; init; }
-
-    /// <summary>Whether remote access was asked for, which it gets only with a key at start.</summary>
-    public bool RemoteRequested { get; init; }
+    public bool OffByEnvironment { get; private init; }
+    public IReadOnlyList<string> Urls { get; private init; } = [DefaultUrl];
 
     /// <summary>
     /// The key in use. <c>onl api-key</c> changes it while the service runs, so the API reads it
@@ -53,85 +49,53 @@ public sealed class RestApiOptions
             Environment.GetEnvironmentVariable("OPENNETLIMIT_API_URLS"),
             savedKey: ProtectedKeyStore.LoadKey(),
             environmentKey: Environment.GetEnvironmentVariable("OPENNETLIMIT_API_KEY"),
-            EnvHelper.IsEnabled(Environment.GetEnvironmentVariable("OPENNETLIMIT_ENABLE_REMOTE_API")),
-            EnvHelper.IsEnabled(Environment.GetEnvironmentVariable("OPENNETLIMIT_API_DISABLED")));
-
-    public static RestApiOptions Create(string? rawUrls, string? apiKey, bool remoteRequested, bool disabled) =>
-        Create(rawUrls, savedKey: apiKey, environmentKey: null, remoteRequested, disabled);
+            disabled: EnvHelper.IsEnabled(Environment.GetEnvironmentVariable("OPENNETLIMIT_API_DISABLED")));
 
     /// <summary>
     /// A key saved with <c>onl api-key set</c> wins over one in the service's environment, so the
     /// key an administrator set last is the one in use, and the readable one can be retired.
     /// </summary>
-    public static RestApiOptions Create(string? rawUrls, string? savedKey, string? environmentKey, bool remoteRequested, bool disabled)
+    public static RestApiOptions Create(string? rawUrls, string? savedKey, string? environmentKey = null, bool disabled = false)
     {
         if (string.IsNullOrWhiteSpace(savedKey))
             savedKey = null;
         if (string.IsNullOrWhiteSpace(environmentKey))
             environmentKey = null;
         var apiKey = savedKey ?? environmentKey;
-        var remoteEnabled = remoteRequested && apiKey is not null;
-
-        var urls = ParseUrls(rawUrls);
-        if (!remoteEnabled)
-            urls = urls.Where(IsLoopbackPrefix).ToArray();
-        if (urls.Length == 0)
-            urls = [DefaultUrl];
 
         return new RestApiOptions
         {
-            Enabled = !disabled,
-            Urls = urls,
-            RemoteEnabled = remoteEnabled,
-            RemoteRequested = remoteRequested,
+            OffByEnvironment = disabled,
+            Urls = ParseUrls(rawUrls),
             EnvironmentApiKey = environmentKey,
             _key = new KeyInUse(apiKey, FromEnvironment: savedKey is null && environmentKey is not null)
         };
     }
 
-    internal static bool IsLoopbackPrefix(string prefix)
-    {
-        if (!Uri.TryCreate(prefix, UriKind.Absolute, out var uri))
-            return false;
-
-        if (uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
-            return true;
-        // Uri.Host keeps an IPv6 address in brackets, so [::1] never matched "::1" and was
-        // dropped as a remote prefix.
-        return IPAddress.TryParse(uri.Host.Trim('[', ']'), out var address) && IPAddress.IsLoopback(address);
-    }
-
-    private static string[] ParseUrls(string? raw)
+    private static IReadOnlyList<string> ParseUrls(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw))
             return [DefaultUrl];
 
-        return raw.Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(EnsureTrailingSlash)
-            .Where(IsSupportedPrefix)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
+        var urls = new List<string>();
+        foreach (var prefix in raw.Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!Uri.TryCreate(prefix, UriKind.Absolute, out var uri)
+                || uri.Scheme is not ("http" or "https") || uri.UserInfo.Length != 0
+                || uri.Query.Length != 0 || uri.Fragment.Length != 0 || uri.Port == 0)
+                continue;
+
+            if (!uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+                && !(IPAddress.TryParse(uri.Host.Trim('[', ']'), out var address) && IPAddress.IsLoopback(address)))
+                continue;
+
+            // Pass the same canonical host we checked to HTTP.sys, never a raw wildcard or alias.
+            var url = uri.AbsoluteUri;
+            if (!url.EndsWith('/'))
+                url += "/";
+            if (!urls.Contains(url, StringComparer.OrdinalIgnoreCase))
+                urls.Add(url);
+        }
+        return urls.Count == 0 ? [DefaultUrl] : urls;
     }
-
-    private static bool IsSupportedPrefix(string url) =>
-        IsStandardPrefix(url) || IsWildcardHttpListenerPrefix(url);
-
-    private static bool IsStandardPrefix(string url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri)
-        && (uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
-            || uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase));
-
-    private static bool IsWildcardHttpListenerPrefix(string url)
-    {
-        var normalized = url
-            .Replace("://+:", "://localhost:", StringComparison.Ordinal)
-            .Replace("://*:", "://localhost:", StringComparison.Ordinal);
-
-        return !normalized.Equals(url, StringComparison.Ordinal)
-            && IsStandardPrefix(normalized);
-    }
-
-    private static string EnsureTrailingSlash(string url) =>
-        url.EndsWith("/", StringComparison.Ordinal) ? url : url + "/";
-
 }

@@ -6,11 +6,7 @@ namespace OpenNetLimit.Service.API;
 /// How fast one client may call the REST API. Its requests share a bucket big enough for a script
 /// that adds rules one at a time, and a client that runs the bucket dry waits for its turn instead
 /// of being refused. Wrong keys have a small budget of their own that comes back slowly, so a key
-/// can't be guessed at speed: once it's spent, the client's requests that carry a key are refused.
-/// For this PC's own programs, which all count as one client, only the wrong keys are.
-/// The bucket fills only through <see cref="RefillRequests"/>, which the server runs for every
-/// client from one timer. Only <see cref="HandlersAtOnce"/> of a client's requests are handled
-/// at once, and the rest wait for one to finish.
+/// can't be guessed at speed. Correct keys still work when other local programs exhaust that budget.
 /// </summary>
 internal sealed class RestClientLimits : IDisposable
 {
@@ -43,11 +39,11 @@ internal sealed class RestClientLimits : IDisposable
     private double _wrongKeysLeft = WrongKeyBurst;
     private long _wrongKeysAtMs;
 
-    public RestClientLimits() : this(() => Environment.TickCount64)
+    public RestClientLimits() : this(() => Environment.TickCount64, autoReplenishment: true)
     {
     }
 
-    internal RestClientLimits(Func<long> tickMs)
+    internal RestClientLimits(Func<long> tickMs, bool autoReplenishment)
     {
         _requests = new TokenBucketRateLimiter(new TokenBucketRateLimiterOptions
         {
@@ -58,14 +54,11 @@ internal sealed class RestClientLimits : IDisposable
             ReplenishmentPeriod = RefillPeriod,
             QueueLimit = RequestsWaiting,
             QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
-            AutoReplenishment = false
+            AutoReplenishment = autoReplenishment
         });
         _tickMs = tickMs;
         _wrongKeysAtMs = tickMs();
     }
-
-    /// <summary>When the client last sent a request, on the server's clock.</summary>
-    public long LastRequestMs { get; set; }
 
     /// <summary>
     /// Waits for the client's turn. Null when too many of its requests are already waiting.
@@ -90,19 +83,6 @@ internal sealed class RestClientLimits : IDisposable
             return lease;
         lease.Dispose();
         return null;
-    }
-
-    /// <summary>Whether a request that carries a key may have it checked.</summary>
-    public bool CanTryAKey
-    {
-        get
-        {
-            lock (_lock)
-            {
-                Refill();
-                return _wrongKeysLeft >= 1;
-            }
-        }
     }
 
     /// <summary>

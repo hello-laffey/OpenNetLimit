@@ -13,7 +13,6 @@ using OpenNetLimit.Service;
 using OpenNetLimit.Service.API;
 using OpenNetLimit.Service.Control;
 using OpenNetLimit.Service.IPC;
-using OpenNetLimit.Service.Plugins;
 using OpenNetLimit.Service.Storage;
 using Xunit;
 
@@ -325,10 +324,7 @@ public sealed class EngineWorkerTests : IDisposable
         _alerts,
         _controlPlane,
         new RestApiOptions { ApiKey = "secret" },
-        new RestApiRouterTests.StubVerifier(),
-        new RestApiRouterTests.StubGeoIpResolver(),
-        new PluginManager(new PluginOptions { Enabled = false, PluginDirectory = Path.Combine(_dataDir, "plugins") },
-            NullLogger<PluginManager>.Instance));
+        LocalMmdbGeoIpResolverTests.Disabled);
 
     /// <summary>
     /// The rule works until the next restart and then it's gone, and the client got a plain ok.
@@ -2275,10 +2271,7 @@ public sealed class EngineWorkerTests : IDisposable
         _rules,
         _alerts,
         _controlPlane,
-        new RestApiRouterTests.StubVerifier(),
-        new RestApiRouterTests.StubGeoIpResolver(),
-        new PluginManager(new PluginOptions { Enabled = false, PluginDirectory = Path.Combine(_dataDir, "plugins") },
-            NullLogger<PluginManager>.Instance),
+        LocalMmdbGeoIpResolverTests.Disabled,
         NullLogger<PipeServer>.Instance);
 
     private EngineWorker CreateWorker(IPacketInterceptor interceptor, Func<bool> isAdmin,
@@ -2292,8 +2285,6 @@ public sealed class EngineWorkerTests : IDisposable
             _monitor,
             RunPipe,
             _alerts,
-            new PluginManager(new PluginOptions { Enabled = false, PluginDirectory = Path.Combine(_dataDir, "plugins") },
-                NullLogger<PluginManager>.Instance),
             _controlPlane,
             logger ?? NullLogger<EngineWorker>.Instance,
             _dataDir,

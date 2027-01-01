@@ -94,8 +94,6 @@ internal static class DiagnoseCautionText
     {
         { Kind: DiagnoseCautionKind.TrafficShaper, Shaper: { } shaper, TurnOffKey: { } key } when TurnOff(key) is { } turnOff =>
             LocalizationManager.Format("Caution_TrafficShaper", shaper, turnOff),
-        { Kind: DiagnoseCautionKind.ReadableVirusTotalKey, Variable: { } variable } =>
-            LocalizationManager.Format(caution.KeySaved ? "Caution_VirusTotalKeyReadableSaved" : "Caution_VirusTotalKeyReadable", variable),
         // One the app has no words for is said in the English it came with.
         _ => caution.Text
     };

@@ -1,4 +1,3 @@
-using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using OpenNetLimit.CLI;
@@ -8,10 +7,7 @@ using OpenNetLimit.Engine.Monitoring;
 using OpenNetLimit.Engine.Rules;
 using OpenNetLimit.Service.API;
 using OpenNetLimit.Service.Control;
-using OpenNetLimit.Service.Geo;
 using OpenNetLimit.Service.IPC;
-using OpenNetLimit.Service.Plugins;
-using OpenNetLimit.Service.Security;
 using OpenNetLimit.Service.Storage;
 using OpenNetLimit.UI.Services;
 using OpenNetLimit.UI.ViewModels;
@@ -314,16 +310,15 @@ public sealed class HistoryRetentionTests
     private static PipeServer Pipe(ControlPlaneState controlPlane)
     {
         var monitor = new TrafficMonitor();
-        return new PipeServer(monitor, new RuleEngine(), new BandwidthAlertTracker(monitor), controlPlane, new NoVerifier(), new NoGeoIp(),
-            new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance), NullLogger<PipeServer>.Instance);
+        return new PipeServer(monitor, new RuleEngine(), new BandwidthAlertTracker(monitor), controlPlane,
+            LocalMmdbGeoIpResolverTests.Disabled, NullLogger<PipeServer>.Instance);
     }
 
     private static RestApiRouter Rest(ControlPlaneState controlPlane)
     {
         var monitor = new TrafficMonitor();
         return new RestApiRouter(monitor, new RuleEngine(), new BandwidthAlertTracker(monitor), controlPlane,
-            new RestApiOptions { ApiKey = "test-key" }, new NoVerifier(), new NoGeoIp(),
-            new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance));
+            new RestApiOptions { ApiKey = "test-key" }, LocalMmdbGeoIpResolverTests.Disabled);
     }
 
     private static Task<RestApiResponse> Send(RestApiRouter router, string method, string body = "", string? key = "test-key") =>
@@ -346,18 +341,5 @@ public sealed class HistoryRetentionTests
                 return Status(Kept) with { LastCleanupAt = LastCleanup, Previous = before };
             }
         }).ProcessCommandAsync(command.Split(' ')[0], command[command.Split(' ')[0].Length..].Trim(), CancellationToken.None);
-    }
-
-    private sealed class NoVerifier : IProcessVerifier
-    {
-        public Task<ProcessVerificationInfo> VerifyFileAsync(string processPath, CancellationToken ct = default) => throw new NotSupportedException();
-        public IReadOnlyList<ProcessVerificationInfo> GetCachedResults() => [];
-    }
-
-    private sealed class NoGeoIp : IGeoIpResolver
-    {
-        public Task<GeoIpInfo> ResolveAsync(IPAddress ipAddress, CancellationToken ct = default) => throw new NotSupportedException();
-        public GeoIpInfo? GetCached(IPAddress ipAddress) => null;
-        public IReadOnlyList<GeoIpInfo> GetCachedResults() => [];
     }
 }

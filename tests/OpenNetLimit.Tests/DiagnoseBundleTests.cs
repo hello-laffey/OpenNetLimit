@@ -158,35 +158,6 @@ public sealed class DiagnoseBundleTests : IDisposable
         Assert.Contains("[OMITTED]", text);
     }
 
-    [Theory]
-    [InlineData(true, false, "Save the key with `onl virustotal-key set`")]
-    [InlineData(true, true, "ignores this one, so remove the variable")]
-    [InlineData(false, true, null)]
-    [InlineData(false, false, null)]
-    public async Task AVirusTotalKeyEveryAccountCanRead_IsACaution_NotAPartLeftOut(bool inEnvironment, bool saved, string? says)
-    {
-        var zipPath = Path.Combine(_tempDir, "readable-key.zip");
-        var status = JsonSerializer.Serialize(new DiagnosticInfo { VirusTotalKeyInEnvironment = inEnvironment, VirusTotalKeySaved = saved },
-            new JsonSerializerOptions(JsonSerializerDefaults.Web));
-
-        var result = await DiagnoseBundle.CreateAsync(zipPath, includeApps: false, Path.Combine(_tempDir, "no-data"),
-            (endpoint, _) => Task.FromResult<string?>(endpoint == "/api/v1/status" ? status : null), Quiet());
-
-        Assert.DoesNotContain(result.Warnings, warning => warning.Text.Contains("VirusTotal"));
-        using var zip = ZipFile.OpenRead(zipPath);
-        using var manifest = JsonDocument.Parse(Read(zip, "manifest.json"));
-        var listed = manifest.RootElement.GetProperty("cautions").EnumerateArray().Select(c => c.GetString()!).ToList();
-        Assert.Equal(result.Cautions.Select(caution => caution.Text), listed);
-        if (says is null)
-        {
-            Assert.Empty(result.Cautions);
-            return;
-        }
-        var caution = Assert.Single(result.Cautions).Text;
-        Assert.Contains("every account on this PC can read the VirusTotal key", caution);
-        Assert.Contains(says, caution);
-    }
-
     [Fact]
     public async Task AnotherTrafficShaperThatsRunning_IsNamed_WithWhereToTurnItOff()
     {

@@ -122,6 +122,24 @@ public class TrafficMonitorTests
     }
 
     [Fact]
+    public void Usage_PreservesEachExecutablesPathEvenAfterExit()
+    {
+        var first = new FakeProcess();
+        _running[300] = first;
+        _running[304] = new FakeProcess();
+        using var monitor = Held();
+        monitor.RecordBytes(300, "sync", 100, isUpload: false, @"C:\Tools\sync.exe");
+        monitor.RecordBytes(304, "sync", 200, isUpload: false, @"D:\同步\sync.exe");
+        monitor.SampleRates();
+        first.HasExited = true;
+        monitor.SampleRates();
+
+        var paths = monitor.TakeUsage().Processes.ToDictionary(p => p.ProcessPath!, p => p.BytesReceived);
+        Assert.Equal(100, paths[@"C:\Tools\sync.exe"]);
+        Assert.Equal(200, paths[@"D:\同步\sync.exe"]);
+    }
+
+    [Fact]
     public void Usage_CountsEveryByteOnce_WhoeverElseReadsTheMonitor()
     {
         using var monitor = new TrafficMonitor(TimeSpan.FromSeconds(1), null, sampleOnTimer: false);

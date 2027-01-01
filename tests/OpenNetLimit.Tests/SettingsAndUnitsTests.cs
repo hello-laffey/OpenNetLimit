@@ -196,15 +196,13 @@ public sealed class SettingsAndUnitsTests
             var diag = new DiagnosticInfo
             {
                 Running = true,
-                VirusTotalConfigured = true,
                 GeoIpEnabled = true,
-                GeoIpSource = "FreeIPAPI",
+                GeoIpSource = "Offline (MMDB)",
                 ApiKeyConfigured = true
             };
 
-            var (vt, geo, apiKey) = SettingsDialog.FormatIntegrationStatus(diag);
-            Assert.Equal(LocalizationManager.Text("Settings_StatusConfigured"), vt);
-            Assert.Contains("FreeIPAPI", geo);
+            var (geo, apiKey) = SettingsDialog.FormatIntegrationStatus(diag);
+            Assert.Equal(LocalizationManager.Text("Settings_StatusEnabled"), geo);
             Assert.Equal(LocalizationManager.Text("Settings_StatusConfigured"), apiKey);
 
             // A database that wouldn't load isn't the same as GeoIP turned off.
@@ -214,11 +212,10 @@ public sealed class SettingsAndUnitsTests
             diag.GeoIpSource = null;
             Assert.Equal(LocalizationManager.Text("Settings_StatusDisabled"), SettingsDialog.FormatIntegrationStatus(diag).GeoIp);
             diag.GeoIpEnabled = true;
-            diag.GeoIpSource = "FreeIPAPI";
+            diag.GeoIpSource = "Offline (MMDB)";
 
-            var (vtOff, geoOff, apiKeyOff) = SettingsDialog.FormatIntegrationStatus(null);
+            var (geoOff, apiKeyOff) = SettingsDialog.FormatIntegrationStatus(null);
             var unavailable = LocalizationManager.Text("Settings_StatusUnavailable");
-            Assert.Equal(unavailable, vtOff);
             Assert.Equal(unavailable, geoOff);
             Assert.Equal(unavailable, apiKeyOff);
 
@@ -232,7 +229,6 @@ public sealed class SettingsAndUnitsTests
                 Assert.False(dialog.BytesPerSecondRadio.IsChecked);
                 Assert.True(dialog.CloseToTrayCheck.IsChecked);
                 Assert.True(dialog.StartMinimizedCheck.IsChecked);
-                Assert.Equal(vt, dialog.VirusTotalStatusText.Text);
                 Assert.Equal(geo, dialog.GeoIpStatusText.Text);
                 Assert.Equal(apiKey, dialog.ApiKeyStatusText.Text);
                 Assert.Equal(LocalizationManager.Text("Action_Cancel"), dialog.CancelButton.Content);
@@ -249,26 +245,33 @@ public sealed class SettingsAndUnitsTests
     }
 
     [Theory]
-    [InlineData(true, true, false, "Settings_VirusTotalKeySaved")]
-    [InlineData(true, true, true, "Settings_VirusTotalKeySaved")]
-    [InlineData(false, true, false, "Settings_VirusTotalKeySavedOff")]
-    [InlineData(true, false, true, "Settings_VirusTotalKeyInEnvironment")]
-    // With lookups turned off it's still there for every account to read.
-    [InlineData(false, false, true, "Settings_VirusTotalKeyInEnvironment")]
-    [InlineData(false, false, false, "Settings_VirusTotalNoKey")]
-    // A service from before keys could be saved.
-    [InlineData(true, false, false, "Settings_StatusConfigured")]
-    public void SettingsDialog_SaysWhetherAVirusTotalKeyIsSaved(bool configured, bool saved, bool inEnvironment, string expected)
+    [InlineData(false, false, true, true)]
+    [InlineData(true, false, true, true)]
+    [InlineData(null, false, true, false)]
+    [InlineData(false, true, true, false)]
+    [InlineData(false, false, false, false)]
+    public void Settings_ChangesLocalApiOnlyOnAnExplicitEditableChoice(bool? on, bool locked, bool canEdit, bool editable)
     {
-        var (vt, _, _) = SettingsDialog.FormatIntegrationStatus(new DiagnosticInfo
+        WpfApp.Run(() =>
         {
-            VirusTotalConfigured = configured,
-            VirusTotalKeySaved = saved,
-            VirusTotalKeyInEnvironment = inEnvironment
-        });
+            var dialog = new SettingsDialog(new UiPreferencesData(), false,
+                new DiagnosticInfo { RestApiOn = on, RestApiOffByEnvironment = locked }, canChangeRestApi: canEdit);
+            try
+            {
+                Assert.Equal(on == true, dialog.RestApiCheck.IsChecked);
+                Assert.Equal(editable, dialog.RestApiCheck.IsEnabled);
+                Assert.True(dialog.TakeResults());
+                Assert.Null(dialog.ResultRestApiOn);
 
-        Assert.Equal(LocalizationManager.Text(expected), vt);
-        Assert.NotEqual(expected, vt);
+                dialog.RestApiCheck.IsChecked = on != true;
+                Assert.True(dialog.TakeResults());
+                Assert.Equal(editable ? !on : null, dialog.ResultRestApiOn);
+            }
+            finally
+            {
+                dialog.Close();
+            }
+        });
     }
 
     [Fact]
@@ -359,9 +362,6 @@ public sealed class SettingsAndUnitsTests
                     var wholePc = SetLimitDialog.ForWholePc(new WholePcLimit { DownloadBytesPerSecond = 1024 * 100 });
                     wholePc.Close();
 
-                    var power = new PowerWatchDialog("steam");
-                    power.Close();
-
                     var alert = new AlertEditorDialog(null, _ => Task.FromResult<string?>(null));
                     alert.Close();
 
@@ -417,7 +417,7 @@ public sealed class SettingsAndUnitsTests
     [Fact]
     public void DiagnoseBundle_PreservesBooleanApiKeyConfigured_WhileRedactingStringApiKey()
     {
-        var raw = """{"apiKeyConfigured":true,"apiKey":"super-secret-value","virusTotalConfigured":false}""";
+        var raw = """{"apiKeyConfigured":true,"apiKey":"super-secret-value"}""";
         var redacted = DiagnoseBundle.RedactJson(raw, includeApps: false);
 
         Assert.Contains("\"apiKeyConfigured\": true", redacted);
@@ -433,9 +433,8 @@ public sealed class SettingsAndUnitsTests
             DiagnosticProvider = () => new DiagnosticInfo { Running = true },
             IntegrationStatusStamper = d =>
             {
-                d.VirusTotalConfigured = true;
                 d.GeoIpEnabled = true;
-                d.GeoIpSource = "FreeIPAPI";
+                d.GeoIpSource = "Offline (MMDB)";
                 d.ApiKeyConfigured = false;
                 d.StatsRetentionDays = 90;
             }
@@ -443,9 +442,8 @@ public sealed class SettingsAndUnitsTests
 
         var diag = state.GetDiagnostics();
         Assert.True(diag.Running);
-        Assert.True(diag.VirusTotalConfigured);
         Assert.True(diag.GeoIpEnabled);
-        Assert.Equal("FreeIPAPI", diag.GeoIpSource);
+        Assert.Equal("Offline (MMDB)", diag.GeoIpSource);
         Assert.False(diag.ApiKeyConfigured);
         Assert.Equal(90, diag.StatsRetentionDays);
     }
@@ -567,11 +565,6 @@ public sealed class SettingsAndUnitsTests
 
         Assert.Equal(8000, PcLimitText.InputUnits(1_000_000, RateDisplayUnit.BitsPerSecond));
 
-        // TransferPowerWatchConfig validation in Kbps
-        Assert.True(TransferPowerWatchConfig.TryValidate(TransferPowerWatchConfig.MaxThresholdKilobits, 5, RateDisplayUnit.BitsPerSecond, out _));
-        Assert.False(TransferPowerWatchConfig.TryValidate(TransferPowerWatchConfig.MaxThresholdKilobits + 1, 5, RateDisplayUnit.BitsPerSecond, out var pwErr));
-        Assert.Equal("PowerWatch_BadThresholdBits", pwErr);
-
         // Regression checks from diff review:
         // 1. New quota with "82" Kbps stores exact 82 * 125 = 10,250 B/s (not 10,240 B/s default);
         //    existing quota-less rule opened in BitsPerSecond defaults ThrottleKbps to "80".
@@ -678,37 +671,6 @@ public sealed class SettingsAndUnitsTests
                     Assert.Equal("8000", alertDlg.ThresholdBox.Text);
                 }
                 finally { alertDlg.Close(); }
-
-                var powerDlg = new PowerWatchDialog("steam");
-                try
-                {
-                    Assert.Equal("Kbps", powerDlg.ThresholdUnitText.Text);
-                    Assert.Equal("512", powerDlg.ThresholdBox.Text);
-                }
-                finally { powerDlg.Close(); }
-
-                // Existing max-KB/s watch (1,073,741,824 B/s -> 8,589,935 Kbps ceiling) can be edited without
-                // rejecting the untouched threshold.
-                var maxExisting = new TransferPowerWatchConfig(
-                    "steam",
-                    PowerWatchAction.Sleep,
-                    TransferPowerWatchConfig.MaxThresholdKbps * DisplayUnits.BytesPerKilobyte,
-                    TimeSpan.FromMinutes(3));
-                var editMaxPower = new PowerWatchDialog("steam", maxExisting);
-                try
-                {
-                    Assert.Equal("8589935", editMaxPower.ThresholdBox.Text);
-                    editMaxPower.QuietMinutesBox.Text = "5";
-                    Assert.True(editMaxPower.TryBuildConfig(out var savedCfg, out var errKey, out _));
-                    Assert.Null(errKey);
-                    Assert.Equal(maxExisting.ThresholdBytesPerSecond, savedCfg!.ThresholdBytesPerSecond);
-                    Assert.Equal(TimeSpan.FromMinutes(5), savedCfg.QuietDuration);
-
-                    editMaxPower.ThresholdBox.Text = "8589936";
-                    Assert.False(editMaxPower.TryBuildConfig(out _, out var overErr, out _));
-                    Assert.Equal("PowerWatch_BadThresholdBits", overErr);
-                }
-                finally { editMaxPower.Close(); }
             }
             finally
             {
@@ -746,10 +708,6 @@ public sealed class SettingsAndUnitsTests
                     Assert.Equal(expected, alert.FlowDirection);
                     alert.Close();
 
-                    var power = new PowerWatchDialog("steam");
-                    Assert.Equal(expected, power.FlowDirection);
-                    power.Close();
-
                     var limit = new SetLimitDialog { ProcessName = "steam" };
                     Assert.Equal(expected, limit.FlowDirection);
                     limit.Close();
@@ -759,7 +717,7 @@ public sealed class SettingsAndUnitsTests
                     wizard.Close();
 
                     using var vm = new MainViewModel();
-                    vm.AskMode.ApplyMarketingFixture(MarketingFixtures.SampleAskPrompts);
+                    vm.AskMode.ApplyStatusReply("""{"enabled":true,"pending":[{"processName":"steam","protocol":"Tcp","remoteAddress":"192.0.2.1","remotePort":443}]}""");
                     var ask = new AskPromptWindow(vm);
                     Assert.Equal(expected, ask.FlowDirection);
                     ask.Close();

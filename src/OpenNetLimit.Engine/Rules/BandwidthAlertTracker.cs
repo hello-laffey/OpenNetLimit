@@ -12,7 +12,11 @@ public class BandwidthAlertTracker
     private readonly ITrafficMonitor _trafficMonitor;
     private readonly List<BandwidthAlertRule> _rules = [];
     private readonly ConcurrentQueue<BandwidthAlertEvent> _events = new();
-    private readonly Dictionary<string, DateTime> _lastTriggered = new(StringComparer.OrdinalIgnoreCase);
+    public static readonly TimeSpan SampleInterval = TimeSpan.FromSeconds(5);
+    private readonly Func<long> _ticks;
+    private readonly Dictionary<string, long> _lastTriggered = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (long First, long Last, long Sample)> _streaks = new(StringComparer.OrdinalIgnoreCase);
+    private long _sample;
     private readonly object _lock = new();
     private readonly object _trimLock = new();
 
@@ -30,9 +34,12 @@ public class BandwidthAlertTracker
     /// <summary>Raised after an alert rule is added, changed or removed. Loading a file doesn't raise it.</summary>
     public event Action? OnRulesChanged;
 
-    public BandwidthAlertTracker(ITrafficMonitor trafficMonitor)
+    public BandwidthAlertTracker(ITrafficMonitor trafficMonitor) : this(trafficMonitor, () => Environment.TickCount64) { }
+
+    internal BandwidthAlertTracker(ITrafficMonitor trafficMonitor, Func<long> ticks)
     {
         _trafficMonitor = trafficMonitor;
+        _ticks = ticks;
     }
 
     public IReadOnlyList<BandwidthAlertRule> GetRules()
@@ -56,6 +63,7 @@ public class BandwidthAlertTracker
             if (rule.Id == Guid.Empty)
                 rule.Id = Guid.NewGuid();
             _rules.RemoveAll(r => r.Id == rule.Id);
+            ResetRule(rule.Id);
             _rules.Add(CopyRule(rule));
         }
         OnRulesChanged?.Invoke();
@@ -75,6 +83,7 @@ public class BandwidthAlertTracker
                 return false;
             Validate(rule, _rules[index]);
             _rules[index] = CopyRule(rule);
+            ResetRule(rule.Id);
         }
         OnRulesChanged?.Invoke();
         return true;
@@ -89,6 +98,8 @@ public class BandwidthAlertTracker
             foreach (var rule in rules)
                 Validate(rule, _rules.FirstOrDefault(r => r.Id == rule.Id));
             _rules.Clear();
+            _lastTriggered.Clear();
+            _streaks.Clear();
             foreach (var rule in rules)
             {
                 var copy = CopyRule(rule);
@@ -109,6 +120,8 @@ public class BandwidthAlertTracker
                 $"{rule.Direction} isn't a direction. Use one of: {string.Join(", ", Enum.GetNames<RuleDirection>())}.");
         if (rule.ThresholdBytesPerSecond <= 0 && rule.ThresholdBytesPerSecond != existing?.ThresholdBytesPerSecond)
             throw new ArgumentException("An alert needs a thresholdBytesPerSecond above 0.");
+        if (rule.SustainedSeconds is < 0 or > 86400)
+            throw new ArgumentException("sustainedSeconds must be between 0 and 86400.");
         if (rule.CooldownSeconds < 0 && rule.CooldownSeconds != existing?.CooldownSeconds)
             throw new ArgumentException("cooldownSeconds can't be negative.");
     }
@@ -117,7 +130,10 @@ public class BandwidthAlertTracker
     {
         bool removed;
         lock (_lock)
+        {
             removed = _rules.RemoveAll(r => r.Id == id) > 0;
+            if (removed) ResetRule(id);
+        }
         if (removed)
             OnRulesChanged?.Invoke();
     }
@@ -129,75 +145,101 @@ public class BandwidthAlertTracker
         return snapshot[start..].Select(CopyEvent).ToList();
     }
 
+    private void ResetRule(Guid id)
+    {
+        string prefix = $"{id}:";
+        foreach (var key in _lastTriggered.Keys)
+            if (key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) _lastTriggered.Remove(key);
+        foreach (var key in _streaks.Keys)
+            if (key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) _streaks.Remove(key);
+    }
+
     public void Update()
     {
-        // Prune stale _lastTriggered entries to prevent unbounded growth.
-        // Use the maximum cooldown across all rules (with a floor of 300s)
-        // so entries aren't pruned before their cooldown expires.
         lock (_lock)
-        {
-            var maxCooldown = _rules.Count > 0
-                ? Math.Max(300, _rules.Max(r => r.CooldownSeconds))
-                : 300;
-            var cutoff = DateTime.UtcNow.AddSeconds(-maxCooldown);
-            var staleKeys = _lastTriggered
-                .Where(kvp => kvp.Value < cutoff)
-                .Select(kvp => kvp.Key)
-                .ToList();
-            foreach (var key in staleKeys)
-                _lastTriggered.Remove(key);
-        }
+            if (_rules.Count == 0) return;
 
         var processes = _trafficMonitor.GetAllProcesses();
-        List<BandwidthAlertRule> rules;
+        List<BandwidthAlertEvent>? alerts = null;
         lock (_lock)
-            rules = _rules.Select(CopyRule).ToList();
-
-        foreach (var rule in rules)
         {
-            foreach (var process in processes)
+            long now = _ticks();
+            _sample++;
+            long maxCooldown = 300;
+            foreach (var rule in _rules)
             {
-                if (!rule.Matches(process))
-                    continue;
-
-                var observed = rule.GetObservedBytesPerSecond(process);
-                if (observed < rule.ThresholdBytesPerSecond)
-                    continue;
-
-                var key = $"{rule.Id}:{process.ProcessId}";
-                var now = DateTime.UtcNow;
-                lock (_lock)
+                if (!rule.Enabled) continue;
+                maxCooldown = Math.Max(maxCooldown, rule.CooldownSeconds);
+                if (rule.SustainedSeconds == 0)
                 {
-                    if (_lastTriggered.TryGetValue(key, out var last) &&
-                        now - last < TimeSpan.FromSeconds(Math.Max(1, rule.CooldownSeconds)))
-                    {
-                        continue;
-                    }
-
-                    _lastTriggered[key] = now;
+                    foreach (var process in processes)
+                        if (rule.Matches(process))
+                            Observe(rule, process, rule.GetObservedBytesPerSecond(process), now, ref alerts);
+                    continue;
                 }
 
-                var alert = new BandwidthAlertEvent
+                // An application's workers can come and go during a long upload.
+                var apps = new Dictionary<string, (ProcessTrafficInfo Process, long Rate)>(StringComparer.OrdinalIgnoreCase);
+                foreach (var process in processes)
                 {
-                    RuleId = rule.Id,
-                    RuleName = string.IsNullOrWhiteSpace(rule.Name) ? "Bandwidth alert" : rule.Name,
-                    ProcessId = process.ProcessId,
-                    ProcessName = process.ProcessName,
-                    ProcessPath = process.ProcessPath,
-                    Direction = rule.Direction,
-                    ObservedBytesPerSecond = observed,
-                    ThresholdBytesPerSecond = rule.ThresholdBytesPerSecond,
-                    Message = BuildMessage(rule, process, observed)
-                };
-
-                _events.Enqueue(alert);
-                lock (_trimLock)
-                {
-                    while (_events.Count > MaxEvents && _events.TryDequeue(out _)) { }
+                    var rate = rule.GetObservedBytesPerSecond(process);
+                    if (rate <= 0 || !rule.Matches(process)) continue;
+                    var app = process.ProcessPath ?? process.ProcessName;
+                    apps.TryGetValue(app, out var prior);
+                    apps[app] = (process, prior.Rate + rate);
                 }
-                NotifyAlert(alert);
+                foreach (var (process, rate) in apps.Values)
+                    Observe(rule, process, rate, now, ref alerts);
             }
+            foreach (var (key, streak) in _streaks)
+                if (streak.Sample != _sample) _streaks.Remove(key);
+            foreach (var (key, last) in _lastTriggered)
+                if (now - last > maxCooldown * 1000) _lastTriggered.Remove(key);
         }
+
+        if (alerts is null) return;
+        foreach (var alert in alerts)
+        {
+            _events.Enqueue(alert);
+            lock (_trimLock)
+            {
+                while (_events.Count > MaxEvents && _events.TryDequeue(out _)) { }
+            }
+            NotifyAlert(alert);
+        }
+    }
+
+    private void Observe(BandwidthAlertRule rule, ProcessTrafficInfo process, long observed, long now,
+        ref List<BandwidthAlertEvent>? alerts)
+    {
+        if (observed < rule.ThresholdBytesPerSecond) return;
+        var key = rule.SustainedSeconds > 0
+            ? $"{rule.Id}:{process.ProcessPath ?? process.ProcessName}"
+            : $"{rule.Id}:{process.ProcessId}:{process.ProcessPath ?? process.ProcessName}";
+        if (rule.SustainedSeconds > 0)
+        {
+            // Do not count time spent asleep or a stalled sampler as continuous traffic.
+            long first = _streaks.TryGetValue(key, out var streak) && now - streak.Last < 2 * SampleInterval.TotalMilliseconds
+                ? streak.First : now;
+            _streaks[key] = (first, now, _sample);
+            if (now - first < rule.SustainedSeconds * 1000L) return;
+        }
+        if (_lastTriggered.TryGetValue(key, out var last) && now - last < Math.Max(1, rule.CooldownSeconds) * 1000L)
+            return;
+        _lastTriggered[key] = now;
+        (alerts ??= []).Add(new BandwidthAlertEvent
+        {
+            RuleId = rule.Id,
+            RuleName = string.IsNullOrWhiteSpace(rule.Name) ? "Bandwidth alert" : rule.Name,
+            ProcessId = process.ProcessId,
+            ProcessName = process.ProcessName,
+            ProcessPath = process.ProcessPath,
+            Direction = rule.Direction,
+            ObservedBytesPerSecond = observed,
+            ThresholdBytesPerSecond = rule.ThresholdBytesPerSecond,
+            SustainedSeconds = rule.SustainedSeconds,
+            Message = BuildMessage(rule, process, observed)
+        });
     }
 
     private void NotifyAlert(BandwidthAlertEvent alert)
@@ -228,6 +270,8 @@ public class BandwidthAlertTracker
         lock (_lock)
         {
             _rules.Clear();
+            _lastTriggered.Clear();
+            _streaks.Clear();
             _rules.AddRange(rules.OfType<BandwidthAlertRule>().Select(CopyRule));
         }
     }
@@ -266,7 +310,8 @@ public class BandwidthAlertTracker
             ProcessPath = rule.ProcessPath,
             Direction = rule.Direction,
             ThresholdBytesPerSecond = rule.ThresholdBytesPerSecond,
-            CooldownSeconds = rule.CooldownSeconds
+            CooldownSeconds = rule.CooldownSeconds,
+            SustainedSeconds = rule.SustainedSeconds
         };
 
     private static BandwidthAlertEvent CopyEvent(BandwidthAlertEvent alert) =>
@@ -280,6 +325,7 @@ public class BandwidthAlertTracker
             ProcessPath = alert.ProcessPath,
             Direction = alert.Direction,
             ObservedBytesPerSecond = alert.ObservedBytesPerSecond,
+            SustainedSeconds = alert.SustainedSeconds,
             ThresholdBytesPerSecond = alert.ThresholdBytesPerSecond,
             TriggeredAt = alert.TriggeredAt,
             Message = alert.Message

@@ -14,7 +14,7 @@ namespace OpenNetLimit.Tests;
 public sealed class HistoryExportTests
 {
     private const string Header = "process_name,period_utc,start_local,end_local,bytes_received,bytes_sent,"
-        + "internet_received,internet_sent,local_received,local_sent\r\n";
+        + "internet_received,internet_sent,local_received,local_sent,process_path\r\n";
 
     /// <summary>Five hours behind UTC all year, so the answers don't move with daylight saving.</summary>
     private static readonly TimeZoneInfo FiveBehind =
@@ -24,13 +24,22 @@ public sealed class HistoryExportTests
         new() { ProcessName = name, Period = period, BytesReceived = received, BytesSent = sent };
 
     [Fact]
-    public void TheScreenshotChart_ExportsTheHoursItShows()
+    public void TheChart_ExportsTheHoursAndPathItShows()
     {
         WpfApp.RunAndWait(async () =>
         {
-            using var client = new OpenNetLimit.UI.Services.PipeClient("onl-test-history-" + Guid.NewGuid().ToString("N"));
-            var history = new HistoryViewModel(client);
-            history.ApplyMarketingFixture();
+            var firstHour = new DateTime(2026, 12, 18, 8, 0, 0, DateTimeKind.Utc);
+            var hours = Enumerable.Range(0, 10).Select(i => new
+            {
+                processName = "player",
+                period = firstHour.AddHours(i).ToString("yyyy-MM-dd'T'HH", CultureInfo.InvariantCulture),
+                bytesReceived = (420L + i) * 1024 * 1024,
+                bytesSent = 110L * 1024 * 1024
+            });
+            using var history = new HistoryViewModel(command => Task.FromResult<string?>(
+                command.StartsWith("STATS_HOURLY", StringComparison.Ordinal) ? JsonSerializer.Serialize(hours) : "[]"), () => true);
+            history.SelectedTarget = new HistoryTarget("player", @"D:\Music, local\player.exe");
+            await history.LoadDataAsync();
             var path = Path.Combine(Path.GetTempPath(), "onl-history-" + Guid.NewGuid().ToString("N") + ".csv");
             try
             {
@@ -39,8 +48,9 @@ public sealed class HistoryExportTests
                 var rows = File.ReadAllText(path).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
                 Assert.True(history.CanExport);
                 Assert.Equal(11, rows.Length);
-                Assert.Contains($"{DateTime.Today:yyyy-MM-dd} 08:00,{DateTime.Today:yyyy-MM-dd} 09:00,{420L * 1024 * 1024},{110L * 1024 * 1024}", rows[1]);
-                Assert.Equal(HistoryViewModel.FormatLabel(DateTime.Today.AddHours(8).ToUniversalTime().ToString("yyyy-MM-ddTHH"), isHourly: true, TimeZoneInfo.Local),
+                Assert.Contains(FormattableString.Invariant($"{firstHour.ToLocalTime():yyyy-MM-dd HH:mm},{firstHour.AddHours(1).ToLocalTime():yyyy-MM-dd HH:mm},{420L * 1024 * 1024},{110L * 1024 * 1024}"), rows[1]);
+                Assert.EndsWith(",\"D:\\Music, local\\player.exe\"", rows[1]);
+                Assert.Equal(HistoryViewModel.FormatLabel("2026-12-18T08", isHourly: true, TimeZoneInfo.Local),
                     history.HistoryXAxes[0].Labels![0]);
             }
             finally
@@ -81,7 +91,7 @@ public sealed class HistoryExportTests
     {
         var csv = HistoryViewModel.FormatCsv([Entry("steam", "2026-12-18T14")], hourly: true, FiveBehind);
 
-        Assert.Equal(Header + "steam,2026-12-18T14,2026-12-18 09:00,2026-12-18 10:00,1000,200,,,,\r\n", csv);
+        Assert.Equal(Header + "steam,2026-12-18T14,2026-12-18 09:00,2026-12-18 10:00,1000,200,,,,,\r\n", csv);
     }
 
     [Fact]
@@ -89,7 +99,7 @@ public sealed class HistoryExportTests
     {
         var csv = HistoryViewModel.FormatCsv([Entry("ALL", "2026-12-18T03", 5, 6)], hourly: true, FiveBehind);
 
-        Assert.Equal(Header + "ALL,2026-12-18T03,2026-12-17 22:00,2026-12-17 23:00,5,6,,,,\r\n", csv);
+        Assert.Equal(Header + "ALL,2026-12-18T03,2026-12-17 22:00,2026-12-17 23:00,5,6,,,,,\r\n", csv);
     }
 
     [Fact]
@@ -97,7 +107,7 @@ public sealed class HistoryExportTests
     {
         var csv = HistoryViewModel.FormatCsv([Entry("steam", "2026-12-18")], hourly: false, FiveBehind);
 
-        Assert.Equal(Header + "steam,2026-12-18,2026-12-17 19:00,2026-12-18 19:00,1000,200,,,,\r\n", csv);
+        Assert.Equal(Header + "steam,2026-12-18,2026-12-17 19:00,2026-12-18 19:00,1000,200,,,,,\r\n", csv);
     }
 
     [Fact]
@@ -105,7 +115,7 @@ public sealed class HistoryExportTests
     {
         var csv = HistoryViewModel.FormatCsv([Entry("steam", "2026-12")], hourly: false, FiveBehind);
 
-        Assert.Equal(Header + "steam,2026-12,2026-11-30 19:00,2026-12-31 19:00,1000,200,,,,\r\n", csv);
+        Assert.Equal(Header + "steam,2026-12,2026-11-30 19:00,2026-12-31 19:00,1000,200,,,,,\r\n", csv);
     }
 
     [Fact]
@@ -126,7 +136,7 @@ public sealed class HistoryExportTests
     {
         var csv = HistoryViewModel.FormatCsv([Entry("steam", "+later")], hourly: true, FiveBehind);
 
-        Assert.Equal(Header + "steam,'+later,,,1000,200,,,,\r\n", csv);
+        Assert.Equal(Header + "steam,'+later,,,1000,200,,,,,\r\n", csv);
     }
 
     [Fact]

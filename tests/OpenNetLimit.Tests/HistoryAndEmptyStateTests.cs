@@ -1,4 +1,3 @@
-using System.Net;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
@@ -9,10 +8,7 @@ using OpenNetLimit.Core.Models;
 using OpenNetLimit.Engine.Monitoring;
 using OpenNetLimit.Engine.Rules;
 using OpenNetLimit.Service.Control;
-using OpenNetLimit.Service.Geo;
 using OpenNetLimit.Service.IPC;
-using OpenNetLimit.Service.Plugins;
-using OpenNetLimit.Service.Security;
 using OpenNetLimit.Service.Storage;
 using OpenNetLimit.UI.Services;
 using OpenNetLimit.UI.ViewModels;
@@ -58,23 +54,15 @@ public sealed class HistoryAndEmptyStateTests
         Assert.Equal("0.0%", row.ShareDisplay);
     }
 
-    [Fact]
-    public void FilterEntriesForSpan_Filters7DaysAndKeeps30Days()
+    [Theory]
+    [InlineData(HistorySpan.Last7Days, 7)]
+    [InlineData(HistorySpan.Last30Days, 30)]
+    [InlineData(HistorySpan.Last90Days, 90)]
+    public void PresetsIncludeExactlyTheRequestedNumberOfUtcDates(HistorySpan span, int count)
     {
-        var now = new DateTime(2026, 12, 21, 12, 0, 0, DateTimeKind.Utc);
-        var entries = new List<HistoryViewModel.HistoryEntry>
-        {
-            new() { ProcessName = "ALL", Period = "2026-12-01", BytesReceived = 100 },
-            new() { ProcessName = "ALL", Period = "2026-12-13", BytesReceived = 200 },
-            new() { ProcessName = "ALL", Period = "2026-12-14", BytesReceived = 300 },
-            new() { ProcessName = "ALL", Period = "2026-12-21", BytesReceived = 400 }
-        };
-
-        var seven = HistoryViewModel.FilterEntriesForSpan(entries, HistorySpan.Last7Days, now);
-        Assert.Equal(["2026-12-14", "2026-12-21"], seven.Select(e => e.Period).ToArray());
-
-        var thirty = HistoryViewModel.FilterEntriesForSpan(entries, HistorySpan.Last30Days, now);
-        Assert.Equal(4, thirty.Count);
+        var today = new DateOnly(2028, 3, 1);
+        var first = HistoryViewModel.FirstDay(span, today);
+        Assert.Equal(count, today.DayNumber - first.DayNumber + 1);
     }
 
     [Theory]
@@ -85,13 +73,9 @@ public sealed class HistoryAndEmptyStateTests
     [InlineData("2028-02-29", "2027-03-01")]
     public void TwelveMonths_StartOnTheFirstOfAMonth(string today, string from)
     {
-        var now = DateTime.Parse(today, System.Globalization.CultureInfo.InvariantCulture).AddHours(13);
-
-        var days = HistoryViewModel.DaysBack(HistorySpan.Last12Months, now);
-
-        Assert.Equal(from, now.AddDays(-days).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
-        Assert.InRange(days, 1, 365);
-        Assert.Equal(90, HistoryViewModel.DaysBack(HistorySpan.Last90Days, now));
+        var day = DateOnly.Parse(today, System.Globalization.CultureInfo.InvariantCulture);
+        var first = HistoryViewModel.FirstDay(HistorySpan.Last12Months, day);
+        Assert.Equal(from, first.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
     }
 
     [Fact]
@@ -111,29 +95,33 @@ public sealed class HistoryAndEmptyStateTests
                       """
                     : "[]");
             }, () => true) { DaysKept = 365 };
-            vm.SelectedProcess = "steam";
+            vm.SelectedTarget = new HistoryTarget("steam", @"C:\Games\steam.exe");
 
             vm.Is90Days = true;
             sent.Clear();
             await vm.LoadDataAsync();
-            Assert.Equal(["""STATS_DAILY {"process":"steam","days":90}""", "STATS_TOP 90"], sent);
+            var today = DateOnly.FromDateTime(DateTime.UtcNow);
+            Assert.Equal([$"STATS_DAILY {JsonSerializer.Serialize(new { from = today.AddDays(-89), to = today, processPath = @"C:\Games\steam.exe" })}",
+                $"STATS_TOP {JsonSerializer.Serialize(new { from = today.AddDays(-89), to = today })}"], sent);
             Assert.Equal(3, vm.HistoryXAxes[0].Labels!.Count);
             Assert.Equal("opennetlimit-history-daily.csv", vm.ExportFileName);
 
             vm.Is12Months = true;
             sent.Clear();
             await vm.LoadDataAsync();
-            var days = HistoryViewModel.DaysBack(HistorySpan.Last12Months, DateTime.UtcNow);
-            Assert.Equal([$$"""STATS_DAILY {"process":"steam","days":{{days}}}""", $"STATS_TOP {days}"], sent);
+            var first = HistoryViewModel.FirstDay(HistorySpan.Last12Months, today);
+            var period = JsonSerializer.Serialize(new { from = first, to = today });
+            Assert.Equal([$"STATS_DAILY {JsonSerializer.Serialize(new { from = first, to = today, processPath = @"C:\Games\steam.exe" })}",
+                $"STATS_TOP {period}"], sent);
             Assert.Equal(["2026-10", "2026-11"], await ExportedPeriods(vm));
             Assert.Equal([1.0, 5.0], Points(vm, 0));
             Assert.Equal([1.0, 1.0], Points(vm, 1));
             Assert.Equal("opennetlimit-history-monthly.csv", vm.ExportFileName);
 
-            vm.SelectedProcess = "ALL";
+            vm.SelectedTarget = HistoryTarget.All;
             sent.Clear();
             await vm.LoadDataAsync();
-            Assert.Equal($$"""STATS_DAILY {"process":null,"days":{{days}}}""", sent[0]);
+            Assert.Equal($"STATS_DAILY {period}", sent[0]);
         });
 
         static IEnumerable<double?> Points(HistoryViewModel vm, int series) =>
@@ -205,13 +193,13 @@ public sealed class HistoryAndEmptyStateTests
                     content.UpdateLayout();
 
                     var heading = (StackPanel)window.FindName("HistoryHeading");
-                    var choices = (StackPanel)window.FindName("HistoryChoices");
+                    var choices = (WrapPanel)window.FindName("HistoryChoices");
                     Assert.Same(choices, ((RadioButton)window.FindName("History12MonthsRadio")).Parent);
                     var room = ((FrameworkElement)choices.Parent).ActualWidth;
                     var headingRoom = heading.ActualWidth;
-                    foreach (UIElement part in heading.Children.Cast<UIElement>().Append(choices))
+                    foreach (UIElement part in heading.Children.Cast<UIElement>().Concat(choices.Children.Cast<UIElement>()))
                     {
-                        var has = part == choices ? room : headingRoom;
+                        var has = choices.Children.Contains(part) ? room : headingRoom;
                         part.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
                         Assert.True(part.DesiredSize.Width <= has, $"{part} needs {part.DesiredSize.Width:0} and has {has:0}");
                     }
@@ -246,8 +234,10 @@ public sealed class HistoryAndEmptyStateTests
         WpfApp.RunAndWait(async () =>
         {
             var sentCommands = new List<string>();
-            var today = DateTime.UtcNow.ToString("yyyy-MM-dd");
-            var oldDay = DateTime.UtcNow.AddDays(-20).ToString("yyyy-MM-dd");
+            var today = DateOnly.FromDateTime(DateTime.UtcNow);
+            var oldDay = today.AddDays(-20);
+            var week = JsonSerializer.Serialize(new { from = today.AddDays(-6), to = today });
+            var month = JsonSerializer.Serialize(new { from = today.AddDays(-29), to = today });
             var thisHour = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH");
 
             Task<string?> Send(string cmd)
@@ -268,14 +258,14 @@ public sealed class HistoryAndEmptyStateTests
                         new { processName = "ALL", period = today, bytesReceived = 4096L, bytesSent = 2048L }
                     }));
                 }
-                if (cmd == "STATS_TOP 1")
+                if (cmd == """STATS_TOP {"days":1}""")
                 {
                     return Task.FromResult<string?>(JsonSerializer.Serialize(new[]
                     {
                         new { processName = "steam", totalBytesReceived = 3000L, totalBytesSent = 1000L }
                     }));
                 }
-                if (cmd == "STATS_TOP 7")
+                if (cmd == $"STATS_TOP {week}")
                 {
                     return Task.FromResult<string?>(JsonSerializer.Serialize(new[]
                     {
@@ -283,7 +273,7 @@ public sealed class HistoryAndEmptyStateTests
                         new { processName = "steam", totalBytesReceived = 3000L, totalBytesSent = 1000L }
                     }));
                 }
-                if (cmd == "STATS_TOP 30")
+                if (cmd == $"STATS_TOP {month}")
                 {
                     return Task.FromResult<string?>(JsonSerializer.Serialize(new[]
                     {
@@ -297,27 +287,29 @@ public sealed class HistoryAndEmptyStateTests
             Assert.True(vm.Is24Hours);
             await vm.LoadDataAsync();
 
-            Assert.Contains("STATS_HOURLY", sentCommands);
-            Assert.Contains("STATS_TOP 1", sentCommands);
+            Assert.Contains("""STATS_HOURLY {"hours":24}""", sentCommands);
+            Assert.Contains("""STATS_TOP {"days":1}""", sentCommands);
             Assert.True(vm.HasTopApplications);
             Assert.Equal("steam", Assert.Single(vm.TopApplications).ProcessName);
 
             vm.SelectedSpan = HistorySpan.Last7Days;
             await vm.LoadDataAsync();
             Assert.True(vm.Is7Days);
-            Assert.Contains("STATS_DAILY", sentCommands);
-            Assert.Contains("STATS_TOP 7", sentCommands);
+            Assert.Contains($"STATS_DAILY {week}", sentCommands);
+            Assert.Contains($"STATS_TOP {week}", sentCommands);
             Assert.Equal(2, vm.TopApplications.Count);
             Assert.Equal("msedge", vm.TopApplications[0].ProcessName);
 
-            vm.SelectedProcess = "msedge";
+            vm.SelectedApplication = vm.TopApplications[0];
             vm.SelectedSpan = HistorySpan.Last30Days;
             await vm.LoadDataAsync();
             Assert.True(vm.Is30Days);
-            Assert.Contains("STATS_TOP 30", sentCommands);
+            Assert.Contains($"STATS_TOP {month}", sentCommands);
             Assert.Equal("OneDrive", Assert.Single(vm.TopApplications).ProcessName);
             // Existing process selection stays available in the dropdown even if absent from top list
-            Assert.Contains("msedge", vm.ProcessNames);
+            Assert.Contains(new HistoryTarget("msedge", string.Empty), vm.Targets);
+            Assert.Equal("msedge", vm.SelectedTarget.ProcessName);
+            Assert.Null(vm.SelectedApplication);
         });
     }
 
@@ -335,9 +327,7 @@ public sealed class HistoryAndEmptyStateTests
                 new RuleEngine(),
                 new BandwidthAlertTracker(monitor),
                 new ControlPlaneState { StatsProvider = db },
-                new StubVerifier(),
-                new StubGeoIpResolver(),
-                new PluginManager(new PluginOptions(), NullLogger<PluginManager>.Instance),
+                LocalMmdbGeoIpResolverTests.Disabled,
                 NullLogger<PipeServer>.Instance);
 
             var defaultReply = await server.ProcessCommandAsync("STATS_TOP", "", CancellationToken.None);
@@ -391,12 +381,14 @@ public sealed class HistoryAndEmptyStateTests
 
                 var topGrid = Assert.IsType<System.Windows.Controls.DataGrid>(window.FindName("TopAppsGrid"));
                 Assert.True(topGrid.CanUserSortColumns);
-                Assert.Equal(5, topGrid.Columns.Count);
-                Assert.Equal("ProcessName", topGrid.Columns[0].SortMemberPath);
-                Assert.Equal("BytesReceived", topGrid.Columns[1].SortMemberPath);
-                Assert.Equal("BytesSent", topGrid.Columns[2].SortMemberPath);
-                Assert.Equal("TotalBytes", topGrid.Columns[3].SortMemberPath);
-                Assert.Equal("SharePercent", topGrid.Columns[4].SortMemberPath);
+                var sortable = topGrid.Columns.Where(column => column.CanUserSort).Select(column => column.SortMemberPath);
+                Assert.Contains("ProcessName", sortable);
+                Assert.Contains("BytesReceived", sortable);
+                Assert.Contains("BytesSent", sortable);
+                Assert.Contains("TotalBytes", sortable);
+                Assert.Contains("SharePercent", sortable);
+                foreach (var picker in new[] { "HistoryStartDate", "HistoryEndDate" })
+                    Assert.False(string.IsNullOrWhiteSpace(AutomationProperties.GetName((DatePicker)window.FindName(picker))));
 
                 var emptyText = Assert.IsType<TextBlock>(window.FindName("ProcessEmptyText"));
                 Assert.NotNull(emptyText);
@@ -474,17 +466,17 @@ public sealed class HistoryAndEmptyStateTests
 
             using var vm = new HistoryViewModel(Send, () => true);
             var combo = new System.Windows.Controls.ComboBox { DataContext = vm };
-            combo.SetBinding(ItemsControl.ItemsSourceProperty, new Binding(nameof(HistoryViewModel.ProcessNames)));
+            combo.SetBinding(ItemsControl.ItemsSourceProperty, new Binding(nameof(HistoryViewModel.Targets)));
             combo.SetBinding(System.Windows.Controls.Primitives.Selector.SelectedItemProperty,
-                new Binding(nameof(HistoryViewModel.SelectedProcess)) { Mode = BindingMode.TwoWay });
+                new Binding(nameof(HistoryViewModel.SelectedTarget)) { Mode = BindingMode.TwoWay });
 
-            vm.SelectedProcess = "steam";
+            vm.SelectedTarget = new HistoryTarget("steam", string.Empty);
             await vm.LoadDataAsync();
 
-            Assert.Equal("Steam", vm.SelectedProcess);
-            Assert.Equal("Steam", combo.SelectedItem);
-            Assert.Contains("Steam", vm.ProcessNames, StringComparer.Ordinal);
-            Assert.DoesNotContain(commands, c => c == "STATS_HOURLY");
+            Assert.Equal("Steam", vm.SelectedTarget.ProcessName);
+            Assert.Equal(vm.SelectedTarget, combo.SelectedItem);
+            Assert.Same(vm.SelectedTarget, Assert.Single(vm.TopApplications).Target);
+            Assert.DoesNotContain(commands, c => c == """STATS_HOURLY {"hours":24}""");
         });
     }
 
@@ -542,7 +534,9 @@ public sealed class HistoryAndEmptyStateTests
         {
             using var vm = new MainViewModel();
             vm.Processes.Add(new ProcessViewModel { ProcessId = 42, ProcessName = "steam" });
-            vm.HistoryViewModel.ApplyMarketingFixture();
+            vm.HistoryViewModel.ApplyTopEntries([new() { ProcessName = "steam", TotalBytesReceived = 25 }]);
+            vm.HistoryViewModel.Show([new() { ProcessName = "steam", Period = "2026-12-18T03", BytesReceived = 25 }], HistorySpan.Last24Hours);
+            Assert.True(vm.HistoryViewModel.CanExport);
             Assert.Single(vm.Processes);
             Assert.True(vm.HistoryViewModel.HasTopApplications);
 
@@ -666,13 +660,13 @@ public sealed class HistoryAndEmptyStateTests
             {
                 LocalizationManager.SetCulture("en", save: false);
                 using var vm = new HistoryViewModel(_ => Task.FromResult<string?>(null), () => false);
-                Assert.Equal(LocalizationManager.Text("History_AllProcesses"), vm.SelectedProcess);
-                Assert.Equal(LocalizationManager.Text("History_AllProcesses"), vm.ProcessNames[0]);
+                Assert.Equal(LocalizationManager.Text("History_AllProcesses"), vm.SelectedTarget.Label);
+                Assert.Equal(LocalizationManager.Text("History_AllProcesses"), vm.Targets[0].Label);
 
                 LocalizationManager.SetCulture("es", save: false);
                 vm.Relocalize();
-                Assert.Equal(LocalizationManager.Text("History_AllProcesses"), vm.SelectedProcess);
-                Assert.Equal(LocalizationManager.Text("History_AllProcesses"), vm.ProcessNames[0]);
+                Assert.Equal(LocalizationManager.Text("History_AllProcesses"), vm.SelectedTarget.Label);
+                Assert.Equal(LocalizationManager.Text("History_AllProcesses"), vm.Targets[0].Label);
             }
             finally
             {
@@ -703,20 +697,5 @@ public sealed class HistoryAndEmptyStateTests
             Assert.Equal(LocalizationManager.Text("ConnLog_EmptyYet"), vm.EmptyMessage);
             Assert.False(vm.IsLoading);
         });
-    }
-
-    private sealed class StubVerifier : IProcessVerifier
-    {
-        public Task<ProcessVerificationInfo> VerifyFileAsync(string processPath, CancellationToken ct = default) =>
-            throw new NotSupportedException();
-        public IReadOnlyList<ProcessVerificationInfo> GetCachedResults() => [];
-    }
-
-    private sealed class StubGeoIpResolver : IGeoIpResolver
-    {
-        public Task<GeoIpInfo> ResolveAsync(IPAddress ipAddress, CancellationToken ct = default) =>
-            throw new NotSupportedException();
-        public GeoIpInfo? GetCached(IPAddress ipAddress) => null;
-        public IReadOnlyList<GeoIpInfo> GetCachedResults() => [];
     }
 }

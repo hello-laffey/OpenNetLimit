@@ -399,8 +399,7 @@ public partial class RuleEditorDialog : Window
     {
         var typed = PathBox.Text;
         var path = typed.Trim().Trim('"').Trim();
-        // A screenshot would otherwise show what this PC runs.
-        if (path.Length == 0 || MarketingCapture.IsEnabled)
+        if (path.Length == 0)
         {
             PathMatchText.Visibility = Visibility.Collapsed;
             return;

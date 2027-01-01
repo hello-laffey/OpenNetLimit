@@ -20,6 +20,8 @@ public class BandwidthAlertTrackerTests : IDisposable
         Assert.Throws<ArgumentException>(() => tracker.AddRule(new BandwidthAlertRule { ThresholdBytesPerSecond = -1 }));
         Assert.Throws<ArgumentException>(() => tracker.AddRule(new BandwidthAlertRule { ThresholdBytesPerSecond = 1024, Direction = (RuleDirection)9 }));
         Assert.Throws<ArgumentException>(() => tracker.AddRule(new BandwidthAlertRule { ThresholdBytesPerSecond = 1024, CooldownSeconds = -5 }));
+        Assert.Throws<ArgumentException>(() => tracker.AddRule(new BandwidthAlertRule { ThresholdBytesPerSecond = 1024, SustainedSeconds = -1 }));
+        Assert.Throws<ArgumentException>(() => tracker.AddRule(new BandwidthAlertRule { ThresholdBytesPerSecond = 1024, SustainedSeconds = 86401 }));
         Assert.Throws<ArgumentException>(() => tracker.TryUpdateRule(new BandwidthAlertRule { Id = saved.Id, ThresholdBytesPerSecond = 0 }));
 
         Assert.Equal(2048, Assert.Single(tracker.GetRules()).ThresholdBytesPerSecond);
@@ -77,6 +79,50 @@ public class BandwidthAlertTrackerTests : IDisposable
         tracker.Update();
 
         Assert.NotNull(alert);
+    }
+
+    [Fact]
+    public void SustainedUpload_CombinesWorkersNotPaths_AndRestartsAfterDipsAndSleep()
+    {
+        using var monitor = new TrafficMonitor(TimeSpan.FromSeconds(1), null, sampleOnTimer: false);
+        long ticks = 0;
+        var tracker = new BandwidthAlertTracker(monitor, () => ticks);
+        var rule = new BandwidthAlertRule
+        {
+            ThresholdBytesPerSecond = 1000, Direction = RuleDirection.Upload, SustainedSeconds = 10, CooldownSeconds = 30
+        };
+        tracker.AddRule(rule);
+        tracker.SaveRules(_path);
+        tracker.LoadRules(_path);
+        void Sample(long seconds, int secondWorker = 600)
+        {
+            ticks = seconds * 1000;
+            monitor.RecordBytes(1, "sync", 600, true, @"C:\One\sync.exe");
+            monitor.RecordBytes(2, "sync", secondWorker, true, @"c:\ONE\sync.exe");
+            monitor.RecordBytes(3, "sync", 700, true, @"C:\Other\sync.exe");
+            monitor.RecordBytes(3, "sync", 5000, false, @"C:\Other\sync.exe");
+            monitor.SampleRates();
+            tracker.Update();
+        }
+        Sample(0);
+        Sample(5, 100);
+        Sample(10);
+        Sample(50);
+        Sample(55);
+        Assert.Empty(tracker.GetRecentEvents());
+        Sample(60);
+        Sample(65);
+        var alert = Assert.Single(tracker.GetRecentEvents());
+        Assert.Equal(1200, alert.ObservedBytesPerSecond);
+        Assert.Equal(10, alert.SustainedSeconds);
+        Assert.Equal(@"C:\One\sync.exe", alert.ProcessPath, ignoreCase: true);
+        tracker.RemoveRule(rule.Id);
+        tracker.AddRule(rule);
+        Sample(70);
+        Sample(75);
+        Assert.Single(tracker.GetRecentEvents());
+        Sample(80);
+        Assert.Equal(2, tracker.GetRecentEvents().Count);
     }
 
     [Fact]

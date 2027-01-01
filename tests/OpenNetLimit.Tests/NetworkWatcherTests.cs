@@ -9,7 +9,6 @@ using OpenNetLimit.Engine.RateLimiting;
 using OpenNetLimit.Engine.Rules;
 using OpenNetLimit.Service;
 using OpenNetLimit.Service.Control;
-using OpenNetLimit.Service.Plugins;
 using Xunit;
 
 namespace OpenNetLimit.Tests;
@@ -506,8 +505,6 @@ public sealed class NetworkWatcherTests : IDisposable
         _monitor,
         ct => Task.Delay(System.Threading.Timeout.Infinite, ct),
         new BandwidthAlertTracker(_monitor),
-        new PluginManager(new PluginOptions { Enabled = false, PluginDirectory = Path.Combine(_dataDir, "plugins") },
-            NullLogger<PluginManager>.Instance),
         _controlPlane,
         NullLogger<EngineWorker>.Instance,
         _dataDir,

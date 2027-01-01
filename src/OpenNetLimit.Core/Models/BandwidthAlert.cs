@@ -25,6 +25,8 @@ public class BandwidthAlertRule
     public RuleDirection Direction { get; set; } = RuleDirection.Both;
     public long ThresholdBytesPerSecond { get; set; }
     public int CooldownSeconds { get; set; } = 300;
+    /// <summary>Require consecutive samples over the threshold for this long. Zero preserves instant alerts.</summary>
+    public int SustainedSeconds { get; set; }
 
     public bool Matches(ProcessTrafficInfo process)
     {
@@ -66,6 +68,7 @@ public class BandwidthAlertEvent
     public string? ProcessPath { get; set; }
     public RuleDirection Direction { get; set; }
     public long ObservedBytesPerSecond { get; set; }
+    public int SustainedSeconds { get; set; }
     public long ThresholdBytesPerSecond { get; set; }
     public DateTime TriggeredAt { get; set; } = DateTime.UtcNow;
     public string Message { get; set; } = string.Empty;
