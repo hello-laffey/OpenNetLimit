@@ -782,6 +782,8 @@
   <data name="SpeedWindow_Title" xml:space="preserve"><value>OpenNetLimit speeds</value></data>
   <data name="SpeedWindow_Close" xml:space="preserve"><value>Close the speed window</value></data>
   <data name="Tray_SpeedWindow" xml:space="preserve"><value>Speeds on top</value></data>
+  <data name="Tray_TaskbarSpeed" xml:space="preserve"><value>Taskbar speeds</value></data>
+  <data name="Settings_TaskbarSpeedHint" xml:space="preserve"><value>Show download and upload speeds next to the system tray. Hidden in full screen or when space is tight. Double-click to open the app, right-click for the tray menu.</value></data>
   <data name="Settings_SpeedWindow" xml:space="preserve"><value>Show the speeds in a small window that stays on top</value></data>
   <data name="Caution_TrafficShaper" xml:space="preserve"><value>{0} is running on this PC. It can hold apps to a low speed whatever OpenNetLimit is set to. To rule it out, {1}.</value></data>
   <data name="Caution_TurnOff_Killer" xml:space="preserve"><value>turn off its prioritization and bandwidth control in Killer Intelligence Center, or in Killer Control Center on an older PC</value></data>

@@ -782,6 +782,8 @@
   <data name="SpeedWindow_Title" xml:space="preserve"><value>OpenNetLimit 속도</value></data>
   <data name="SpeedWindow_Close" xml:space="preserve"><value>속도 창 닫기</value></data>
   <data name="Tray_SpeedWindow" xml:space="preserve"><value>속도 창 항상 위에 표시</value></data>
+  <data name="Tray_TaskbarSpeed" xml:space="preserve"><value>작업 표시줄에 속도 표시</value></data>
+  <data name="Settings_TaskbarSpeedHint" xml:space="preserve"><value>알림 영역 옆에 다운로드 및 업로드 속도를 표시합니다. 전체 화면이거나 공간이 부족하면 숨깁니다. 두 번 클릭하면 앱이 열리고 마우스 오른쪽 버튼을 클릭하면 트레이 메뉴가 열립니다.</value></data>
   <data name="Settings_SpeedWindow" xml:space="preserve"><value>항상 위에 있는 작은 창에 속도 표시</value></data>
   <data name="Caution_TrafficShaper" xml:space="preserve"><value>이 PC에서 {0} 프로그램이 실행 중입니다. OpenNetLimit 설정과 관계없이 앱 속도를 낮게 묶을 수 있습니다. 영향이 있는지 확인하려면 {1}.</value></data>
   <data name="Caution_TurnOff_Killer" xml:space="preserve"><value>Killer Intelligence Center(구형 PC는 Killer Control Center)에서 우선순위 지정과 대역폭 제어를 끄세요</value></data>

@@ -32,6 +32,8 @@ public partial class MainWindow : Window
     private Forms.ToolStripMenuItem? _startMinimizedItem;
     private Forms.ToolStripMenuItem? _speedWindowItem;
     private SpeedWindow? _speedWindow;
+    private readonly Forms.ToolStripMenuItem _taskbarSpeedItem = new();
+    private TaskbarSpeedWindow? _taskbarSpeed;
     private bool _forceClose;
     private bool _confirming;
     private bool _syncingProfileCombo;
@@ -101,8 +103,11 @@ public partial class MainWindow : Window
         _showTrayItem.Click += (_, _) => RestoreFromTray();
         menu.Items.Add(_showTrayItem);
         _speedWindowItem = new Forms.ToolStripMenuItem(LocalizationManager.Text("Tray_SpeedWindow"), null,
-            (_, _) => ShowSpeedWindow(_speedWindow is null));
+            (_, _) => SaveDisplayPreferences(UiPreferences.Load() with { SpeedWindowOpen = _speedWindow is null }));
         menu.Items.Add(_speedWindowItem);
+        _taskbarSpeedItem.Click += (_, _) =>
+            SaveDisplayPreferences(UiPreferences.Load() with { TaskbarSpeedOpen = _taskbarSpeed is null });
+        menu.Items.Add(_taskbarSpeedItem);
         menu.Items.Add("-");
         _startTrayItem.Click += OnStartMonitoring;
         _stopTrayItem.Click += OnStopMonitoring;
@@ -252,35 +257,55 @@ public partial class MainWindow : Window
             _speedWindowItem.Text = LocalizationManager.Text("Tray_SpeedWindow");
             _speedWindowItem.Checked = _speedWindow is not null;
         }
+        _taskbarSpeedItem.Text = LocalizationManager.Text("Tray_TaskbarSpeed");
+        _taskbarSpeedItem.Checked = _taskbarSpeed is not null;
     }
 
-    /// <summary>Opens the speed window when it was open as the app last closed.</summary>
-    internal void ReopenSpeedWindow()
+    private void SaveDisplayPreferences(UiPreferencesData preferences)
     {
-        if (UiPreferences.Load().SpeedWindowOpen)
-            OpenSpeedWindow();
+        UiPreferences.Save(preferences);
+        ApplySpeedWindows(preferences);
     }
 
-    /// <summary>Opens or closes the small window with the speeds, and remembers which for the next start.</summary>
-    private void ShowSpeedWindow(bool open)
+    internal void ApplySpeedWindows(UiPreferencesData preferences)
     {
-        UiPreferences.Save(UiPreferences.Load() with { SpeedWindowOpen = open });
-        if (open)
+        if (preferences.SpeedWindowOpen)
             OpenSpeedWindow();
         else
             _speedWindow?.Close();
+
+        if (!preferences.TaskbarSpeedOpen)
+            _taskbarSpeed?.Close();
+        else if (_taskbarSpeed is null)
+        {
+            _taskbarSpeed = new TaskbarSpeedWindow(_viewModel, RestoreFromTray,
+                () => _trayMenu?.Show(Forms.Cursor.Position));
+            _taskbarSpeed.IsVisibleChanged += OnSpeedVisibilityChanged;
+            _taskbarSpeed.Closed += (_, _) =>
+            {
+                _taskbarSpeed = null;
+                UpdateSpeedPolling();
+            };
+            _taskbarSpeed.Start();
+        }
         UpdateTrayPreferenceItems();
     }
+
+    private void OnSpeedVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e) => UpdateSpeedPolling();
+
+    private void UpdateSpeedPolling() =>
+        _viewModel.SpeedWindowVisible = _speedWindow?.IsVisible == true || _taskbarSpeed?.IsVisible == true;
 
     private void OpenSpeedWindow()
     {
         if (_speedWindow is not null)
             return;
         _speedWindow = new SpeedWindow(_viewModel);
-        _speedWindow.IsVisibleChanged += (_, e) => _viewModel.SpeedWindowVisible = (bool)e.NewValue;
+        _speedWindow.IsVisibleChanged += OnSpeedVisibilityChanged;
         _speedWindow.Closed += (_, _) =>
         {
             _speedWindow = null;
+            UpdateSpeedPolling();
             UpdateTrayPreferenceItems();
         };
         // It doesn't take the keyboard from the program in front, here or as the speeds change.
@@ -535,6 +560,7 @@ public partial class MainWindow : Window
         _askWindow?.Close();
         // Left open, it opens again next time.
         _speedWindow?.Close();
+        _taskbarSpeed?.Close();
         DisposeTrayResources();
         _viewModel.Dispose();
     }
@@ -940,8 +966,10 @@ public partial class MainWindow : Window
                 return;
 
             // Only what the dialog has a choice for. The Ask window and the app list save theirs on their own.
-            UiPreferences.Save(UiPreferences.Load() with
+            SaveDisplayPreferences(UiPreferences.Load() with
             {
+                SpeedWindowOpen = dialog.ResultPreferences.SpeedWindowOpen,
+                TaskbarSpeedOpen = dialog.ResultPreferences.TaskbarSpeedOpen,
                 CloseToTray = dialog.ResultPreferences.CloseToTray,
                 PortableMonitorOnly = dialog.ResultPreferences.PortableMonitorOnly,
                 UseBitsPerSecond = dialog.ResultPreferences.UseBitsPerSecond,
@@ -950,8 +978,6 @@ public partial class MainWindow : Window
             DisplayUnits.SetUseBitsPerSecond(dialog.ResultPreferences.UseBitsPerSecond);
             if (dialog.ResultPreferences.TextSizePercent is not null)
                 TextScale.Set(TextScale.For(dialog.ResultPreferences));
-            if (dialog.ResultPreferences.SpeedWindowOpen != (_speedWindow is not null))
-                ShowSpeedWindow(dialog.ResultPreferences.SpeedWindowOpen);
             if (dialog.ResultStartMinimized != currentStartup && !StartupRegistration.SetEnabled(dialog.ResultStartMinimized))
             {
                 _viewModel.ShowError(LocalizationManager.Text("Settings_StartupWriteFailed"));

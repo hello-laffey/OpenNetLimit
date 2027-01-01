@@ -432,7 +432,9 @@ public partial class MainViewModel : INotifyPropertyChanged, IDisposable
     /// <summary>The part of the two above that didn't go over the internet, or null from a service that doesn't say.</summary>
     private (long Down, long Up)? _lastLocalSpeeds;
 
-    /// <summary>Takes the speeds a snapshot has. What the chart and the tray icon show stays all of it.</summary>
+    /// <summary>One reading per snapshot, in the same scope as the displayed speeds, even in the tray.</summary>
+    internal event Action<long, long>? SpeedsSampled;
+
     internal void ApplySpeeds(TrafficSnapshot snapshot)
     {
         _lastTotalDownloadBytes = snapshot.TotalDownloadBytesPerSecond;
@@ -441,12 +443,16 @@ public partial class MainViewModel : INotifyPropertyChanged, IDisposable
             ? (_lastTotalDownloadBytes - down, _lastTotalUploadBytes - up)
             : null;
         ShowSpeeds();
+        SpeedsSampled?.Invoke(DownloadRate, UploadRate);
     }
+
+    private long DownloadRate => _lastTotalDownloadBytes - (_lastLocalSpeeds?.Down ?? 0);
+    private long UploadRate => _lastTotalUploadBytes - (_lastLocalSpeeds?.Up ?? 0);
 
     private void ShowSpeeds()
     {
-        TotalDownload = ProcessViewModel.FormatBytes(_lastTotalDownloadBytes - (_lastLocalSpeeds?.Down ?? 0));
-        TotalUpload = ProcessViewModel.FormatBytes(_lastTotalUploadBytes - (_lastLocalSpeeds?.Up ?? 0));
+        TotalDownload = ProcessViewModel.FormatBytes(DownloadRate);
+        TotalUpload = ProcessViewModel.FormatBytes(UploadRate);
         OnMetricHintsChanged();
     }
 

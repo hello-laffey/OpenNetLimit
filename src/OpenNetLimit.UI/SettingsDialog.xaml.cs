@@ -87,6 +87,7 @@ public partial class SettingsDialog : Window
             ServiceStatusTracker.DetectInstallState() == ServiceInstallState.NotInstalled)
             ? Visibility.Visible : Visibility.Collapsed;
         SpeedWindowCheck.IsChecked = preferences.SpeedWindowOpen;
+        TaskbarSpeedCheck.IsChecked = preferences.TaskbarSpeedOpen;
         StorageEnginePath.Text = DataLocation.EngineDirectory;
         StorageProfilePath.Text = UiPaths.SettingsDirectory;
         if (!SetupCheck.IsAdministrator())
@@ -368,6 +369,7 @@ public partial class SettingsDialog : Window
             PortableMonitorOnly = PortableMonitorCheck.IsChecked == true,
             UseBitsPerSecond = BitsPerSecondRadio.IsChecked == true,
             SpeedWindowOpen = SpeedWindowCheck.IsChecked == true,
+            TaskbarSpeedOpen = TaskbarSpeedCheck.IsChecked == true,
             // Left alone, it goes on following Windows.
             TextSizePercent = TextSizeCombo.SelectedItem is TextSizeChoice size && size.Percent != TextScale.Percent
                 ? size.Percent

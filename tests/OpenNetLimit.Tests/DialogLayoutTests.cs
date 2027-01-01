@@ -440,9 +440,42 @@ public sealed class DialogLayoutTests
     });
 
     [Fact]
+    public void TheSpeedWindow_DistinguishesIdleFromDisconnectedAndDropsOldTrends() => InEnglish(() =>
+    {
+        using var vm = new MainViewModel(false, true, connect: false);
+        var window = new SpeedWindow(vm);
+        try
+        {
+            // Read the formatted runs directly, including the initial value before the first layout.
+            static string Reading(TextBlock text) =>
+                new System.Windows.Documents.TextRange(text.ContentStart, text.ContentEnd).Text;
+
+            Assert.Equal("—", Reading(window.DownloadText));
+            vm.ApplyEngineStatus(new DiagnosticInfo { Running = true }, announceUnload: false);
+            vm.ApplySnapshot(new TrafficSnapshot(), 1, ratesOnly: true);
+            Assert.Equal("0 B/s", Reading(window.DownloadText));
+            vm.ApplySnapshot(new TrafficSnapshot
+            {
+                TotalDownloadBytesPerSecond = 10_000, InternetDownloadBytesPerSecond = 2048,
+                TotalUploadBytesPerSecond = 5_000, InternetUploadBytesPerSecond = 0
+            }, 2, ratesOnly: true);
+            Assert.Equal("2.0 KB/s", Reading(window.DownloadText));
+            Assert.Equal("0 B/s", Reading(window.UploadText));
+            Assert.True(window.DownloadLine.Data.Bounds.Height > window.UploadLine.Data.Bounds.Height);
+            vm.OnDisconnected();
+            Assert.Equal("—", Reading(window.DownloadText));
+            Assert.Equal("—", Reading(window.UploadText));
+            Assert.Null(window.DownloadLine.Data);
+            Assert.Null(window.UploadLine.Data);
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
     public void TheSpeedWindow_StaysOnTopWithoutTakingFocus_FollowsTheUnits_AndOpensWhereItWasLeft() => InEnglish(() =>
     {
-        using var vm = new MainViewModel { IsAdmin = true };
+        using var vm = new MainViewModel(false, false, connect: false) { IsAdmin = true };
+        vm.ApplyEngineStatus(new DiagnosticInfo { Running = true }, announceUnload: false);
         vm.ApplySpeeds(new TrafficSnapshot { TotalDownloadBytesPerSecond = 2_500_000, TotalUploadBytesPerSecond = 125_000 });
         var window = new SpeedWindow(vm);
         try

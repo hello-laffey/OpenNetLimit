@@ -782,6 +782,8 @@
   <data name="SpeedWindow_Title" xml:space="preserve"><value>Velocidades de OpenNetLimit</value></data>
   <data name="SpeedWindow_Close" xml:space="preserve"><value>Cerrar la ventana de velocidades</value></data>
   <data name="Tray_SpeedWindow" xml:space="preserve"><value>Velocidades siempre visibles</value></data>
+  <data name="Tray_TaskbarSpeed" xml:space="preserve"><value>Velocidades en la barra de tareas</value></data>
+  <data name="Settings_TaskbarSpeedHint" xml:space="preserve"><value>Muestra la descarga y la subida junto al área de notificación. Se ocultan en pantalla completa o si falta espacio. Doble clic para abrir la aplicación y clic derecho para ver el menú.</value></data>
   <data name="Settings_SpeedWindow" xml:space="preserve"><value>Mostrar las velocidades en una ventana pequeña siempre visible</value></data>
   <data name="Caution_TrafficShaper" xml:space="preserve"><value>{0} se está ejecutando en este PC. Puede mantener las apps a baja velocidad sin importar cómo esté configurado OpenNetLimit. Para descartarlo, {1}.</value></data>
   <data name="Caution_TurnOff_Killer" xml:space="preserve"><value>desactiva su priorización y control de ancho de banda en Killer Intelligence Center, o en Killer Control Center en un PC más antiguo</value></data>

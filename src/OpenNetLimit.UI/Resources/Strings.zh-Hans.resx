@@ -782,8 +782,10 @@
   <data name="PcLimit_Following" xml:space="preserve"><value>{0}，跟随线路速度</value></data>
   <data name="SpeedWindow_Title" xml:space="preserve"><value>OpenNetLimit 速度</value></data>
   <data name="SpeedWindow_Close" xml:space="preserve"><value>关闭速度窗口</value></data>
-  <data name="Tray_SpeedWindow" xml:space="preserve"><value>置顶显示速度</value></data>
-  <data name="Settings_SpeedWindow" xml:space="preserve"><value>在置顶的小窗口中显示速度</value></data>
+  <data name="Tray_SpeedWindow" xml:space="preserve"><value>桌面网速悬浮窗</value></data>
+  <data name="Settings_SpeedWindow" xml:space="preserve"><value>桌面网速悬浮窗（置顶）</value></data>
+  <data name="Tray_TaskbarSpeed" xml:space="preserve"><value>任务栏网速</value></data>
+  <data name="Settings_TaskbarSpeedHint" xml:space="preserve"><value>在系统托盘旁显示下载和上传速度。全屏或空间不足时自动隐藏。双击打开主界面，右键打开托盘菜单。</value></data>
   <data name="Caution_TrafficShaper" xml:space="preserve"><value>{0} 正在此电脑上运行。无论 OpenNetLimit 如何设置，它都可能把应用的速度压得很低。要排除它的影响，请{1}。</value></data>
   <data name="Caution_TurnOff_Killer" xml:space="preserve"><value>在 Killer Intelligence Center（较旧的电脑上为 Killer Control Center）中关闭它的优先级和带宽控制</value></data>
   <data name="Caution_TurnOff_SmartByte" xml:space="preserve"><value>在 SmartByte 应用中将其关闭，或在 Windows「设置」的「应用」中卸载 SmartByte</value></data>

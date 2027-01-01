@@ -38,6 +38,7 @@ public sealed record UiPreferencesData
 
     /// <summary>Whether the small window with the speeds was open when the app last closed, so it opens again.</summary>
     public bool SpeedWindowOpen { get; init; }
+    public bool TaskbarSpeedOpen { get; init; }
 
     /// <summary>Where the speed window was last dragged to. Null until it's moved, which puts it in the bottom right corner.</summary>
     public double? SpeedWindowLeft { get; init; }

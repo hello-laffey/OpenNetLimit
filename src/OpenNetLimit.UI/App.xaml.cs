@@ -91,7 +91,7 @@ public partial class App : System.Windows.Application
         ShutdownMode = ShutdownMode.OnMainWindowClose;
         if (!startMinimized)
             mainWindow.Show();
-        mainWindow.ReopenSpeedWindow();
+        mainWindow.ApplySpeedWindows(preferences);
         _started = true;
     }
 
