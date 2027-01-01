@@ -68,7 +68,6 @@
   <data name="Resume_Done_Title" xml:space="preserve"><value>已恢复</value></data>
   <data name="Resume_StayNotCleared_Body" xml:space="preserve"><value>「重启后保持暂停」没能清除，重启后 OpenNetLimit 仍会以暂停状态启动。</value></data>
   <data name="Resume_Failed_Title" xml:space="preserve"><value>恢复失败</value></data>
-  <data name="ServiceStatus_Automation" xml:space="preserve"><value>服务状态</value></data>
   <data name="SetLimit_DownloadAutomation" xml:space="preserve"><value>下载限速（KB/s）</value></data>
   <data name="SetLimit_DownloadLabel" xml:space="preserve"><value>下载</value></data>
   <data name="SetLimit_InvalidMessage" xml:space="preserve"><value>请输入 0 或更大的速度：按所示单位填整数，如 1500，或写明单位，如 20 Mbps 或 2.5 MB/s。</value></data>
@@ -82,12 +81,12 @@
   <data name="SetLimit_UploadLabel" xml:space="preserve"><value>上传</value></data>
   <data name="SetLimit_ZeroHint" xml:space="preserve"><value>0 表示该方向不限速。</value></data>
   <data name="Setup_ReadyBodyPrimary" xml:space="preserve"><value>主窗口会列出所有使用网络的应用及其当前速度。</value></data>
-  <data name="Setup_ReadyBodySecondary" xml:space="preserve"><value>在应用所在行直接输入限速，或右键查看更多选项。关闭窗口后，OpenNetLimit 可以留在系统托盘中。</value></data>
+  <data name="Setup_ReadyBodySecondary" xml:space="preserve"><value>便携模式下，退出程序会停止监控和限速，最小化到托盘则继续运行。若已安装 Windows 服务，退出后后台也会继续运行。</value></data>
   <data name="Setup_ReadyHint" xml:space="preserve"><value>点击「完成」打开主窗口。</value></data>
   <data name="Setup_ReadyTitle" xml:space="preserve"><value>准备就绪</value></data>
   <data name="Setup_RequirementsAntivirus" xml:space="preserve"><value>只有限速和阻断需要 WinDivert 驱动。若安全软件拦截了驱动，可改用「仅监控」，无需关闭防护。</value></data>
   <data name="Setup_RequirementsStorage" xml:space="preserve"><value>规则、历史和日志保存在本机的这个文件夹：</value></data>
-  <data name="Setup_RequirementsTitle" xml:space="preserve"><value>运行要求</value></data>
+  <data name="Setup_RequirementsTitle" xml:space="preserve"><value>运行方式</value></data>
   <data name="Setup_Title" xml:space="preserve"><value>设置 OpenNetLimit</value></data>
   <data name="Setup_WelcomeHint" xml:space="preserve"><value>只有两个简短步骤：运行要求，以及如何开始。</value></data>
   <data name="Setup_WelcomeTitle" xml:space="preserve"><value>欢迎使用 OpenNetLimit</value></data>
@@ -95,14 +94,14 @@
   <data name="Status_Connecting" xml:space="preserve"><value>连接中…</value></data>
   <data name="Status_Disconnected" xml:space="preserve"><value>未连接</value></data>
   <data name="Status_EngineFailed" xml:space="preserve"><value>启动失败</value></data>
-  <data name="Status_EngineFailed_Detail" xml:space="preserve"><value>服务正在运行，但无法启动数据包过滤。详情见 C:\ProgramData\OpenNetLimit\last-error.txt。</value></data>
+  <data name="Status_EngineFailed_Detail" xml:space="preserve"><value>过滤引擎启动失败。请查看「设置 → 数据存储」中引擎目录下的 last-error.txt。</value></data>
   <data name="Status_Paused" xml:space="preserve"><value>已暂停</value></data>
   <data name="Status_Paused_Detail" xml:space="preserve"><value>数据包过滤已关闭，WinDivert 驱动已卸载。可点击上方「恢复」或通过托盘菜单恢复。</value></data>
   <data name="Status_ServiceDisconnected" xml:space="preserve"><value>服务已断开</value></data>
-  <data name="Status_ServiceNotInstalled" xml:space="preserve"><value>服务未安装</value></data>
-  <data name="Status_ServiceNotInstalled_Detail" xml:space="preserve"><value>请用 OpenNetLimit 安装程序安装服务；若使用 ZIP 版，请在该目录以管理员身份打开 PowerShell 运行 Install-Service.ps1。</value></data>
+  <data name="Status_ServiceNotInstalled" xml:space="preserve"><value>引擎未启动</value></data>
+  <data name="Status_ServiceNotInstalled_Detail" xml:space="preserve"><value>点击「启动监控」并允许管理员授权，即可开始统计，无需安装服务。</value></data>
   <data name="Status_ServiceNotRunning" xml:space="preserve"><value>服务未运行</value></data>
-  <data name="Status_ServiceNotRunning_Detail" xml:space="preserve"><value>服务已安装但已停止。请选择「启动服务」，或在 services.msc 中启动 OpenNetLimit。</value></data>
+  <data name="Status_ServiceNotRunning_Detail" xml:space="preserve"><value>Windows 服务未响应。可点击「启动监控」尝试启动服务。</value></data>
   <data name="StatusBar_ActiveRules" xml:space="preserve"><value>生效规则：{0}</value></data>
   <data name="StatusBar_Automation" xml:space="preserve"><value>状态栏</value></data>
   <data name="StatusBar_RecentAlerts" xml:space="preserve"><value>最近告警：{0}</value></data>
@@ -117,22 +116,34 @@
   <data name="Diagnose_CantShow" xml:space="preserve"><value>无法打开所在文件夹：{0}</value></data>
   <data name="TrafficSummary_Automation" xml:space="preserve"><value>流量汇总</value></data>
   <data name="Tab_Realtime" xml:space="preserve"><value>实时</value></data>
-  <data name="Tab_History" xml:space="preserve"><value>历史</value></data>
+  <data name="Tab_History" xml:space="preserve"><value>流量排行</value></data>
   <data name="History_Automation" xml:space="preserve"><value>历史带宽图表</value></data>
   <data name="History_AllProcesses" xml:space="preserve"><value>全部应用</value></data>
   <data name="History_Received" xml:space="preserve"><value>接收</value></data>
   <data name="History_Sent" xml:space="preserve"><value>发送</value></data>
   <data name="History_Refresh" xml:space="preserve"><value>刷新</value></data>
   <data name="History_Export" xml:space="preserve"><value>导出</value></data>
-  <data name="History_ExportHint" xml:space="preserve"><value>将图表显示的数据保存为 CSV 文件，时间按本机时区显示</value></data>
+  <data name="History_ExportHint" xml:space="preserve"><value>将本次启动的应用排名或图表数据保存为 CSV 文件，图表时间按本机时区显示</value></data>
   <data name="History_ExportTitle" xml:space="preserve"><value>导出历史</value></data>
   <data name="History_CsvFilter" xml:space="preserve"><value>CSV 文件 (*.csv)|*.csv|所有文件 (*.*)|*.*</value></data>
   <data name="History_Exported" xml:space="preserve"><value>已将 {0} 行保存到 {1}。</value></data>
   <data name="History_ExportedOne" xml:space="preserve"><value>已将 1 行保存到 {0}。</value></data>
   <data name="History_ExportFailed" xml:space="preserve"><value>无法保存文件：{0}</value></data>
   <data name="Tray_Exit" xml:space="preserve"><value>退出</value></data>
-  <data name="Tray_Pause" xml:space="preserve"><value>为游戏暂停</value></data>
-  <data name="Tray_Resume" xml:space="preserve"><value>恢复</value></data>
+  <data name="Monitoring_Menu" xml:space="preserve"><value>监控与服务选项</value></data>
+  <data name="Monitoring_Start" xml:space="preserve"><value>启动监控</value></data>
+  <data name="Monitoring_Stop" xml:space="preserve"><value>停止监控</value></data>
+  <data name="Monitoring_Uninstall" xml:space="preserve"><value>卸载服务</value></data>
+  <data name="Monitoring_ExitUi" xml:space="preserve"><value>退出界面，保留后台服务</value></data>
+  <data name="Monitoring_ExitAll" xml:space="preserve"><value>完全退出（停止监控和后台服务）</value></data>
+  <data name="Monitoring_InstallTitle" xml:space="preserve"><value>安装 Windows 后台服务？</value></data>
+  <data name="Monitoring_InstallBody" xml:space="preserve"><value>服务将取代便携模式，随 Windows 自动启动，退出界面后仍会运行。取消勾选“仅监控”将加载 WinDivert 驱动，以启用限速和阻断。</value></data>
+  <data name="Monitoring_UninstallTitle" xml:space="preserve"><value>卸载 Windows 后台服务？</value></data>
+  <data name="Monitoring_UninstallBody" xml:space="preserve"><value>卸载后将停止监控，历史记录和规则会保留在本机。再次启动监控时将使用便携模式。</value></data>
+  <data name="Monitoring_EnableTitle" xml:space="preserve"><value>允许服务随 Windows 自动启动？</value></data>
+  <data name="Monitoring_EnableBody" xml:space="preserve"><value>服务当前已禁用或设置为手动启动。启动监控将立即启动服务，并将它设为随 Windows 自动启动。</value></data>
+  <data name="Tray_Pause" xml:space="preserve"><value>为游戏暂时停用限速</value></data>
+  <data name="Tray_Resume" xml:space="preserve"><value>恢复限速</value></data>
   <data name="Tray_Show" xml:space="preserve"><value>显示</value></data>
   <data name="Tray_StayPaused" xml:space="preserve"><value>重启后保持暂停</value></data>
   <data name="Tray_TooltipPaused" xml:space="preserve"><value>OpenNetLimit（已暂停）</value></data>
@@ -140,7 +151,7 @@
   <data name="Tray_TooltipOneLimit" xml:space="preserve"><value>OpenNetLimit：下载 {0}，上传 {1}，1 个限速生效中</value></data>
   <data name="Tray_TooltipNoLimits" xml:space="preserve"><value>OpenNetLimit：下载 {0}，上传 {1}，没有生效的限速</value></data>
   <data name="Tray_TooltipStopped" xml:space="preserve"><value>OpenNetLimit（引擎已停止）</value></data>
-  <data name="Tray_TooltipNotConnected" xml:space="preserve"><value>OpenNetLimit（未连接到服务）</value></data>
+  <data name="Tray_TooltipNotConnected" xml:space="preserve"><value>OpenNetLimit（未连接到监控引擎）</value></data>
   <data name="Tray_EngineStopped_Title" xml:space="preserve"><value>OpenNetLimit 已停止限速</value></data>
   <data name="Tray_QuotaUsedUp_Title" xml:space="preserve"><value>流量上限已用完</value></data>
   <data name="Tray_QuotaBlocked_Body" xml:space="preserve"><value>{0} 已用完流量上限，在上限重置前会保持断网。</value></data>
@@ -159,10 +170,11 @@
   <data name="Chart_WindowLabel" xml:space="preserve"><value>最近 60 秒</value></data>
   <data name="ProcessList_Title" xml:space="preserve"><value>应用</value></data>
   <data name="ProcessList_Hint" xml:space="preserve"><value>可以直接在行内设置限速或优先级。右键查看更多。</value></data>
-  <data name="History_Title" xml:space="preserve"><value>带宽历史</value></data>
-  <data name="History_Subtitle" xml:space="preserve"><value>每个应用接收和发送了多少数据。</value></data>
+  <data name="History_Title" xml:space="preserve"><value>应用累计流量排行</value></data>
+  <data name="History_Subtitle" xml:space="preserve"><value>如有趋势图，选择应用即可查看其流量变化。</value></data>
+  <data name="History_Now" xml:space="preserve"><value>当前网速</value></data>
   <data name="Setup_StepWelcome" xml:space="preserve"><value>欢迎</value></data>
-  <data name="Setup_StepRequirements" xml:space="preserve"><value>环境要求</value></data>
+  <data name="Setup_StepRequirements" xml:space="preserve"><value>运行方式</value></data>
   <data name="Setup_StepReady" xml:space="preserve"><value>就绪</value></data>
   <data name="Setup_LogoAutomation" xml:space="preserve"><value>OpenNetLimit 标志</value></data>
   <data name="Setup_PagesAutomation" xml:space="preserve"><value>设置步骤</value></data>
@@ -381,8 +393,8 @@
   <data name="Ask_AdminRequired" xml:space="preserve"><value>请以管理员身份运行 OpenNetLimit 后再回答。</value></data>
   <data name="Ask_Later" xml:space="preserve"><value>稍后</value></data>
   <data name="Ask_LaterHint" xml:space="preserve"><value>暂时关闭此窗口。应用会继续等待，「应用」卡片会显示有几个在等待。</value></data>
-  <data name="Action_Pause" xml:space="preserve"><value>暂停</value></data>
-  <data name="Action_Resume" xml:space="preserve"><value>恢复</value></data>
+  <data name="Action_Pause" xml:space="preserve"><value>暂停限速</value></data>
+  <data name="Action_Resume" xml:space="preserve"><value>恢复限速</value></data>
   <data name="Pause_PauseHint" xml:space="preserve"><value>暂停流量控制并卸载 WinDivert 驱动（例如运行带反作弊的游戏时）。</value></data>
   <data name="Pause_ResumeHint" xml:space="preserve"><value>恢复流量控制并重新应用生效中的规则。</value></data>
   <data name="Action_RestartAsAdmin" xml:space="preserve"><value>以管理员身份重启</value></data>
@@ -422,6 +434,22 @@
   <data name="History_TopAppsTitle" xml:space="preserve"><value>流量排行应用</value></data>
   <data name="History_TopAppsAutomation" xml:space="preserve"><value>应用流量排行表</value></data>
   <data name="History_TopAppsEmpty" xml:space="preserve"><value>此时间段内还没有应用记录。</value></data>
+  <data name="History_WaitingForTraffic" xml:space="preserve"><value>暂无流量记录。请打开网页或开始下载，流量约每 10 秒保存一次。</value></data>
+  <data name="History_AppUsage" xml:space="preserve"><value>应用流量</value></data>
+  <data name="History_External" xml:space="preserve"><value>实际外网</value></data>
+  <data name="History_AppUsageHint" xml:space="preserve"><value>合计含局域网。转发流量在应用和代理各计一次。</value></data>
+  <data name="History_ExternalHint" xml:space="preserve"><value>只计实际外网流量，排除局域网、本机代理连接、重复和未分类流量。</value></data>
+  <data name="History_ProxyBadge" xml:space="preserve"><value>代理</value></data>
+  <data name="History_ForwardedBadge" xml:space="preserve"><value>经代理</value></data>
+  <data name="History_ProxyHint" xml:space="preserve"><value>本机代理进程。转发到外网的流量归此进程，实际外网不再重复计算客户端与代理之间的流量。</value></data>
+  <data name="History_ForwardedHint" xml:space="preserve"><value>经本机代理下载 {0}，上传 {1}。这部分只计入应用流量，实际外网按代理进程的外网连接统计。</value></data>
+  <data name="History_ExternalUnknown" xml:space="preserve"><value>这段历史未区分外网流量。</value></data>
+  <data name="History_ExternalTotal" xml:space="preserve"><value>实际外网：{0}</value></data>
+  <data name="History_AppBreakdown" xml:space="preserve"><value>实际外网：{0} · 局域网：{1} · 本机代理：{2} · 重复：{3}</value></data>
+  <data name="History_WithUnknown" xml:space="preserve"><value>{0} · 未分类：{1}</value></data>
+  <data name="History_SpanSession" xml:space="preserve"><value>本次启动</value></data>
+  <data name="History_SessionHint" xml:space="preserve"><value>统计流量引擎本次启动以来的累计流量。重启界面或清空历史记录不会清零，重启引擎后重新计数。</value></data>
+  <data name="History_SessionEmpty" xml:space="preserve"><value>流量引擎本次启动以来暂无流量。</value></data>
   <data name="History_ColumnTotal" xml:space="preserve"><value>总计</value></data>
   <data name="History_ColumnShare" xml:space="preserve"><value>占比</value></data>
   <data name="ProcessGrid_EmptyFiltered" xml:space="preserve"><value>没有匹配的应用。请换个搜索词，或关闭「仅显示活动」。</value></data>
@@ -429,6 +457,12 @@
   <data name="Tab_ConnectionLog" xml:space="preserve"><value>连接日志</value></data>
   <data name="ConnLog_Title" xml:space="preserve"><value>连接日志</value></data>
   <data name="ConnLog_Subtitle" xml:space="preserve"><value>最近的连接，最新的在最前。</value></data>
+  <data name="ConnLog_EtwSubtitle" xml:space="preserve"><value>仅显示本次服务启动后 ETW 观测到的最近 200 条通信记录。</value></data>
+  <data name="ConnLog_EtwSearch" xml:space="preserve"><value>按应用、IP 或端口筛选…</value></data>
+  <data name="ConnLog_ActionObserved" xml:space="preserve"><value>已观测</value></data>
+  <data name="ConnLog_ColumnLocal" xml:space="preserve"><value>本地</value></data>
+  <data name="ConnLog_EtwEmpty" xml:space="preserve"><value>暂无新的 TCP 或 UDP 通信记录。这里只显示本次服务启动后 ETW 观测到的流量。</value></data>
+  <data name="ConnLog_EtwNoMatch" xml:space="preserve"><value>没有匹配的 ETW 通信记录。请尝试其他应用、IP 地址或端口。</value></data>
   <data name="ConnLog_Automation" xml:space="preserve"><value>连接日志表</value></data>
   <data name="ConnLog_SearchPlaceholder" xml:space="preserve"><value>按应用、主机或规则筛选…</value></data>
   <data name="ConnLog_SearchAutomation" xml:space="preserve"><value>筛选连接日志</value></data>
@@ -536,7 +570,7 @@
   <data name="SetLimit_UploadAutomationBits" xml:space="preserve"><value>上传限速（Kbps）</value></data>
   <data name="RuleEditor_NeedThrottleBits" xml:space="preserve"><value>请输入大于 0 的降速目标速度：以 Kbps 为单位的整数，如 1500，或 2.5 MB/s 这样的速度。</value></data>
   <data name="AlertEditor_NeedThresholdBits" xml:space="preserve"><value>请输入大于 0 的速度：以 Kbps 为单位的整数，如 1500，或 2.5 MB/s 这样的速度。</value></data>
-  <data name="Empty_NotConnected" xml:space="preserve"><value>尚未连接到 OpenNetLimit 服务，暂无内容可显示。服务恢复后会自动填充。</value></data>
+  <data name="Empty_NotConnected" xml:space="preserve"><value>正在等待监控引擎连接。连接后会自动显示数据。</value></data>
   <data name="Edit_NotConnected" xml:space="preserve"><value>连接到 OpenNetLimit 服务后才能更改。</value></data>
   <data name="Metric_Waiting" xml:space="preserve"><value>正在等待服务</value></data>
   <data name="PcLimit_Unknown" xml:space="preserve"><value>未知</value></data>
@@ -615,12 +649,11 @@
   <data name="History_Restored" xml:space="preserve"><value>流量历史的保留时间已恢复原样，没有删除任何数据。</value></data>
   <data name="History_RestoredLate" xml:space="preserve"><value>流量历史的保留时间已恢复原样，但 {0} 的清理已删除较早的部分。</value></data>
   <data name="Action_StartService" xml:space="preserve"><value>启动服务</value></data>
-  <data name="Action_StartServiceHint" xml:space="preserve"><value>启动 OpenNetLimit 服务。Windows 会先请求管理员权限。</value></data>
   <data name="ServiceStart_Working" xml:space="preserve"><value>正在启动服务…</value></data>
   <data name="ServiceStart_Done" xml:space="preserve"><value>服务正在运行。</value></data>
   <data name="ServiceStart_Failed" xml:space="preserve"><value>服务未能启动。Windows 提示：{0}</value></data>
-  <data name="ServiceStart_Stopped" xml:space="preserve"><value>服务启动后又停止了，但没有说明原因。请查看 C:\ProgramData\OpenNetLimit\last-error.txt。</value></data>
-  <data name="ServiceStart_NoAnswer" xml:space="preserve"><value>服务已启动，但尚未响应。如果一直没有响应，请查看 C:\ProgramData\OpenNetLimit\last-error.txt。</value></data>
+  <data name="ServiceStart_Stopped" xml:space="preserve"><value>服务启动后又停止了。请查看「设置 → 数据存储」中引擎目录下的 last-error.txt。</value></data>
+  <data name="ServiceStart_NoAnswer" xml:space="preserve"><value>服务未响应。请查看「设置 → 数据存储」中引擎目录下的 last-error.txt。</value></data>
   <data name="Menu_LeaveOutOfPcLimit" xml:space="preserve"><value>不计入全机限速</value></data>
   <data name="RuleEditor_SkipPcLimitHint" xml:space="preserve"><value>全机限速不会减慢这部分流量，其他应用在没有它的情况下分享限速。这里设置的速度仍然有效，流量也仍计入流量上限。</value></data>
   <data name="Rules_SkipPcLimitNote" xml:space="preserve"><value>不计入全机限速</value></data>
@@ -793,17 +826,17 @@
   <data name="Settings_Language" xml:space="preserve"><value>语言</value></data>
   <data name="Settings_SectionsAutomation" xml:space="preserve"><value>设置分区</value></data>
   <data name="Setup_CheckAdminYes" xml:space="preserve"><value>当前窗口已具有管理员权限。</value></data>
-  <data name="Setup_CheckAdminNo" xml:space="preserve"><value>当前窗口没有，更改限速时需要以管理员身份重新启动。</value></data>
+  <data name="Setup_CheckAdminNo" xml:space="preserve"><value>便携模式启动时会请求管理员授权。</value></data>
   <data name="Setup_CheckServiceRunning" xml:space="preserve"><value>已安装并正在运行。</value></data>
   <data name="Setup_CheckServiceStopped" xml:space="preserve"><value>已安装，但已停止。</value></data>
-  <data name="Setup_CheckServiceMissing" xml:space="preserve"><value>尚未安装。</value></data>
+  <data name="Setup_CheckServiceMissing" xml:space="preserve"><value>默认便携运行，直接点「下一步」即可。</value></data>
   <data name="Setup_CheckServiceUnknown" xml:space="preserve"><value>Windows 未说明是否已安装。</value></data>
   <data name="Setup_CheckWorking" xml:space="preserve"><value>正在处理…</value></data>
   <data name="Setup_FixFailed" xml:space="preserve"><value>未成功（{0}）。请在管理员 PowerShell 中运行 Install-Service.ps1 查看原因。</value></data>
   <data name="Setup_InstallService" xml:space="preserve"><value>安装服务</value></data>
   <data name="Setup_NeedAdmin" xml:space="preserve"><value>管理员权限</value></data>
-  <data name="Setup_NeedService" xml:space="preserve"><value>OpenNetLimit 服务</value></data>
-  <data name="Setup_CheckServiceMissingSetup" xml:space="preserve"><value>未安装。重新运行 OpenNetLimit 安装程序即可恢复。</value></data>
+  <data name="Setup_NeedService" xml:space="preserve"><value>Windows 服务（可选）</value></data>
+  <data name="Setup_CheckServiceMissingSetup" xml:space="preserve"><value>请完整解压 ZIP 后使用便携模式。</value></data>
   <data name="Pause_For15Minutes" xml:space="preserve"><value>暂停 15 分钟</value></data>
   <data name="Pause_ForOneHour" xml:space="preserve"><value>暂停 1 小时</value></data>
   <data name="Pause_UntilResumed" xml:space="preserve"><value>暂停直到我恢复</value></data>
@@ -811,8 +844,8 @@
   <data name="RuleEditor_QuotaUnitAutomation" xml:space="preserve"><value>流量上限单位</value></data>
   <data name="RuleEditor_QuotaUnitHint" xml:space="preserve"><value>MB 和 GB 按 1000 进位，与运营商计费方式相同：10 GB 即 10,000,000,000 字节。MiB 和 GiB 按 1024 进位，与 Windows 显示文件大小的方式相同。</value></data>
   <data name="Setup_RestoreTooBig" xml:space="preserve"><value>{0} 超过了服务可恢复的 {1} 上限，因此没有做任何更改。</value></data>
-  <data name="Status_ServiceNotRunning_Manual" xml:space="preserve"><value>服务已停止，且被设为仅手动启动，因此也不会随 Windows 启动。请选择「启动服务」，将其恢复为随 Windows 启动并立即启动。</value></data>
-  <data name="Status_ServiceNotRunning_Disabled" xml:space="preserve"><value>服务已停止，且已在 Windows 中被禁用，因此也不会随 Windows 启动。请选择「启动服务」，将其恢复为随 Windows 启动并立即启动。</value></data>
+  <data name="Status_ServiceNotRunning_Manual" xml:space="preserve"><value>服务为手动启动。点击「启动监控」可确认恢复开机自启并启动服务。</value></data>
+  <data name="Status_ServiceNotRunning_Disabled" xml:space="preserve"><value>服务已禁用。点击「启动监控」可确认恢复开机自启并启动服务。</value></data>
   <data name="StartType_Warning_Manual" xml:space="preserve"><value>服务正在运行，但被设为仅手动启动，因此不会随 Windows 启动，重启后限制将失效。</value></data>
   <data name="StartType_Warning_Disabled" xml:space="preserve"><value>服务正在运行，但已在 Windows 中被禁用，因此不会随 Windows 启动，重启后限制将失效。</value></data>
   <data name="StartType_Fix" xml:space="preserve"><value>随 Windows 启动</value></data>
@@ -825,8 +858,13 @@
   <data name="Alerts_Sustained" xml:space="preserve"><value>{0}，持续 {1} 秒</value></data>
   <data name="Alert_SustainedNotice" xml:space="preserve"><value>{0}：{1}速率 {2}，已连续 {3} 秒达到告警阈值。</value></data>
   <data name="Mode_MonitorOnly" xml:space="preserve"><value>仅监控</value></data>
-  <data name="Mode_MonitorHint" xml:space="preserve"><value>当前使用 ETW 监控，不能限速或阻断。请移除服务的 --monitor-only 参数并重启服务。</value></data>
+  <data name="Mode_MonitorHint" xml:space="preserve"><value>仅监控，不能限速或阻断。便携模式请在设置中取消「仅监控」并重启程序；已安装服务请移除 --monitor-only 后重启服务。</value></data>
   <data name="History_CustomRange" xml:space="preserve"><value>自定义日期（UTC，含首尾）</value></data>
+  <data name="History_From" xml:space="preserve"><value>开始日期</value></data>
+  <data name="History_To" xml:space="preserve"><value>结束日期</value></data>
+  <data name="History_OpenCalendar" xml:space="preserve"><value>打开日历</value></data>
+  <data name="History_CalendarPrevious" xml:space="preserve"><value>上一时段</value></data>
+  <data name="History_CalendarNext" xml:space="preserve"><value>下一时段</value></data>
   <data name="History_StartDate" xml:space="preserve"><value>开始日期（UTC，含当天）</value></data>
   <data name="History_EndDate" xml:space="preserve"><value>结束日期（UTC，含当天）</value></data>
   <data name="History_PeriodHint" xml:space="preserve"><value>24 小时包含当前小时和之前 23 个小时，图表按本地时间显示。按天或按月统计以 UTC 为准，包含今天。自定义日期范围包含起止两天。</value></data>
@@ -843,4 +881,44 @@
   <data name="History_FileUnavailable" xml:space="preserve"><value>无法检查</value></data>
   <data name="History_LimitPath" xml:space="preserve"><value>为此路径设置限速：{0}</value></data>
   <data name="Setup_MonitorOnly" xml:space="preserve"><value>仅监控（ETW）：不加载 WinDivert，不限速或阻断</value></data>
+  <data name="Portable_Connected" xml:space="preserve"><value>便携运行中</value></data>
+  <data name="Portable_Stopped" xml:space="preserve"><value>便携引擎意外退出。请确认没有其他引擎运行，再点「启动监控」重试。</value></data>
+  <data name="Portable_Declined" xml:space="preserve"><value>未获得管理员授权，尚未采集流量。点击「启动监控」重试。</value></data>
+  <data name="Portable_SettingsHint" xml:space="preserve"><value>修改后请停止再启动监控。若需退出界面后继续监控，可从右上角模式菜单安装服务。</value></data>
+  <data name="Monitor_Portable" xml:space="preserve"><value>便携模式</value></data>
+  <data name="Monitor_Service" xml:space="preserve"><value>服务模式</value></data>
+  <data name="Monitor_Stopped" xml:space="preserve"><value>监控已停止</value></data>
+  <data name="Monitor_RestartHint" xml:space="preserve"><value>当前不采集流量，也不执行限速。点击「启动监控」恢复。</value></data>
+  <data name="Monitor_Cancelled" xml:space="preserve"><value>已取消管理员授权，请留意当前监控状态。</value></data>
+  <data name="Monitor_StopTimeout" xml:space="preserve"><value>尚未确认后台已停止，未退出界面。请检查后台状态后重试。</value></data>
+  <data name="Monitor_ScriptFailed" xml:space="preserve"><value>未能确认服务变更（{1}）。可在管理员 PowerShell 中运行 {0} 查看原因。</value></data>
+  <data name="Storage_Title" xml:space="preserve"><value>数据存储</value></data>
+  <data name="Storage_Choose" xml:space="preserve"><value>更改位置…</value></data>
+  <data name="Storage_Engine" xml:space="preserve"><value>流量历史、规则与引擎日志</value></data>
+  <data name="Storage_Profile" xml:space="preserve"><value>个人设置、崩溃日志与诊断文件</value></data>
+  <data name="Storage_Hint" xml:space="preserve"><value>选择本机 NTFS 磁盘上的上级目录，程序会新建 OpenNetLimit 文件夹。旧文件保留作备份。</value></data>
+  <data name="Storage_Admin" xml:space="preserve"><value>请先在主窗口点击「以管理员身份重启」再更改位置。便携模式和服务模式共用此设置。</value></data>
+  <data name="Storage_PickParent" xml:space="preserve"><value>选择存放 OpenNetLimit 的上级文件夹</value></data>
+  <data name="Storage_Invalid" xml:space="preserve"><value>无法创建 {0}。请选择原目录以外的本地 NTFS 文件夹，不能包含链接或已有的 OpenNetLimit 子目录。</value></data>
+  <data name="Storage_Pending" xml:space="preserve"><value>以上是新位置。保存后将停止监控并复制数据，取消则不更改。</value></data>
+  <data name="Storage_Confirm" xml:space="preserve"><value>切换位置会停止监控和限速，复制数据并保留旧文件。完成后请点击「启动监控」。</value></data>
+  <data name="Storage_Apply" xml:space="preserve"><value>停止并切换</value></data>
+  <data name="Storage_Unavailable" xml:space="preserve"><value>请使用完整解压包，以管理员身份运行，并确认其他引擎已退出。</value></data>
+  <data name="Storage_Failed" xml:space="preserve"><value>切换存储位置失败，原数据已保留。{0}</value></data>
+  <data name="Storage_Done" xml:space="preserve"><value>数据已复制到 {0}。请点击「启动监控」继续。</value></data>
+  <data name="Install_Incomplete" xml:space="preserve"><value>安装包文件缺失或无效：{0}。请重新完整解压 ZIP。</value></data>
+  <data name="Install_NameTaken" xml:space="preserve"><value>已有其他程序占用 OpenNetLimit 服务名，未覆盖：{0}。</value></data>
+  <data name="Install_UnsafeFolder" xml:space="preserve"><value>其他用户可修改程序文件，不能在此安装系统服务。请将可信 ZIP 解压到受保护的目录（如 Program Files），从新目录启动后再安装。详情：{0}。</value></data>
+  <data name="ConnLog_Route" xml:space="preserve"><value>连接路径</value></data>
+  <data name="Route_ProxyClient" xml:space="preserve"><value>经代理</value></data>
+  <data name="Route_Forwarder" xml:space="preserve"><value>代理转发</value></data>
+  <data name="Route_Local" xml:space="preserve"><value>本机 / 局域网</value></data>
+  <data name="Route_Direct" xml:space="preserve"><value>直连</value></data>
+  <data name="Menu_OpenFileLocation" xml:space="preserve"><value>打开文件所在位置</value></data>
+  <data name="History_Reset" xml:space="preserve"><value>重置历史…</value></data>
+  <data name="History_ResetHint" xml:space="preserve"><value>重置所有应用、所有日期的流量历史。</value></data>
+  <data name="History_ResetTitle" xml:space="preserve"><value>确定重置全部流量历史？</value></data>
+  <data name="History_ResetBody" xml:space="preserve"><value>将永久删除所有应用、所有日期的小时和每日流量记录及峰值网速，无法撤销。监控会继续，本次启动的累计流量、规则、配额和设置保持不变。</value></data>
+  <data name="History_ResetConfirm" xml:space="preserve"><value>清空全部历史</value></data>
+  <data name="History_ResetDone" xml:space="preserve"><value>流量历史已清空，本次启动的累计流量不变。</value></data>
 </root>

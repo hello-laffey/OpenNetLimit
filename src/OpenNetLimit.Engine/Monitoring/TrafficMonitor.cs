@@ -19,7 +19,9 @@ public class TrafficMonitor : ITrafficMonitor, IDisposable
     private readonly double _intervalSeconds;
     private readonly object _usageLock = new();
     private readonly Dictionary<ProcessTrafficInfo, (long Received, long Sent, long LocalReceived, long LocalSent,
-        long RepeatedReceived, long RepeatedSent)> _usageMarks = new(ReferenceEqualityComparer.Instance);
+        long RepeatedReceived, long RepeatedSent, long ProxyReceived, long ProxySent)> _usageMarks = new(ReferenceEqualityComparer.Instance);
+
+    internal ProxyListeners? Proxies { get; init; }
 
     private readonly HoldProcess? _holdProcess;
     private readonly IFlowTracker? _flows;
@@ -97,7 +99,7 @@ public class TrafficMonitor : ITrafficMonitor, IDisposable
     public static TrafficMonitor ForService(IRateLimiter rateLimiter, IServiceHosts serviceHosts, IFlowTracker flows,
         IRuleEngine? ruleEngine = null, IProcessFamilies? families = null) =>
         new(TimeSpan.FromSeconds(1), rateLimiter, sampleOnTimer: true, serviceHosts, HeldProcess.Hold, flows: flows,
-            ruleEngine: ruleEngine, tokenCheck: ProcessToken.CheckCached, families: families);
+            ruleEngine: ruleEngine, tokenCheck: ProcessToken.CheckCached, families: families) { Proxies = ProxyListeners.Shared };
 
     /// <summary>
     /// With <paramref name="sampleOnTimer"/> off, rates are only sampled by calling
@@ -133,20 +135,17 @@ public class TrafficMonitor : ITrafficMonitor, IDisposable
 
     public void RecordBytes(uint processId, string processName, int byteCount, bool isUpload, string? processPath = null,
         DateTime? namedAt = null, long? namedAtTickMs = null, TrafficScope scope = TrafficScope.Internet,
-        bool repeated = false)
+        bool repeated = false, bool viaProxy = false)
     {
         var counter = _counters.GetOrAdd(processId, _ => new TrafficCounter());
         if (isUpload)
             Interlocked.Add(ref counter.UploadBytes, byteCount);
         else
             Interlocked.Add(ref counter.DownloadBytes, byteCount);
-        if (repeated)
+        if (repeated || viaProxy)
             Interlocked.Add(ref isUpload ? ref counter.RepeatedUploadBytes : ref counter.RepeatedDownloadBytes, byteCount);
         else if (scope == TrafficScope.Internet)
             Interlocked.Add(ref isUpload ? ref counter.InternetUploadBytes : ref counter.InternetDownloadBytes, byteCount);
-        // The speed is all that shows what one program on the PC sends another.
-        if (scope == TrafficScope.All)
-            byteCount = 0;
 
         if (!_processes.TryGetValue(processId, out var info))
         {
@@ -155,6 +154,7 @@ public class TrafficMonitor : ITrafficMonitor, IDisposable
                 ProcessId = processId,
                 ProcessName = processName,
                 ProcessPath = processPath,
+                IsProxy = Proxies?.IsProxy(processId, processName) == true,
                 FirstSeenAtTickMs = _tickMs(),
                 FirstSeenAt = _utcNow(),
                 LastActivityAt = DateTime.UtcNow
@@ -169,6 +169,11 @@ public class TrafficMonitor : ITrafficMonitor, IDisposable
         }
         if (namedAt is { } named)
             info.NamedBy(named, namedAtTickMs);
+
+        if (viaProxy)
+            info.AddProxyBytes(byteCount, isUpload);
+        if (scope == TrafficScope.All || viaProxy)
+            byteCount = 0;
 
         // Always use atomic AddBytes to prevent first-packet race —
         // two threads can both make a new entry, the loser's is
@@ -397,6 +402,8 @@ public class TrafficMonitor : ITrafficMonitor, IDisposable
                     counter.RepeatedUploadRate =
                         (long)Math.Round(Interlocked.Exchange(ref counter.RepeatedUploadBytes, 0) / seconds);
                 }
+                if (!info.IsProxy && Proxies?.IsProxy(pid, info.ProcessName) == true)
+                    info.IsProxy = true;
                 ReadHead(info);
                 if (HasExited(pid, info))
                 {
@@ -646,27 +653,37 @@ public class TrafficMonitor : ITrafficMonitor, IDisposable
                 var info = exited.Info;
                 var key = string.Join('\n', info.ProcessName, info.ProcessPath,
                     string.Join(',', info.Services ?? []), info.Head?.Name, info.Head?.Path);
-                if (!_retired.TryGetValue(key, out var total))
+                // Replace the total: a GetUsageTotals reader may still hold both the old
+                // total and this exited process. Mutating it would count this exit twice.
+                _retired.TryGetValue(key, out var previous);
+                var first = previous ?? info;
+                _retired[key] = new ProcessTrafficInfo
                 {
-                    _retired[key] = total = new ProcessTrafficInfo
-                    {
-                        ProcessName = info.ProcessName,
-                        ProcessPath = info.ProcessPath,
-                        Services = info.Services,
-                        ServiceName = info.ServiceName,
-                        IsProtected = info.IsProtected,
-                        NetworkingServices = info.NetworkingServices,
-                        StartedBy = info.StartedBy,
-                        Head = info.Head,
-                        FirstSeenAt = info.FirstSeenAt
-                    };
-                }
-                total.AddBytesReceived(info.TotalBytesReceived, info.LocalBytesReceived);
-                total.AddBytesSent(info.TotalBytesSent, info.LocalBytesSent);
-                total.BytesBeforeHead += info.BytesBeforeHead;
-                total.LocalBytesBeforeHead += info.LocalBytesBeforeHead;
-                total.RepeatedLocalBytes += info.RepeatedLocalBytes;
-                total.LastActivityAt = info.LastActivityAt;
+                    ProcessName = first.ProcessName,
+                    ProcessPath = first.ProcessPath,
+                    Services = first.Services,
+                    ServiceName = first.ServiceName,
+                    IsProtected = first.IsProtected,
+                    NetworkingServices = first.NetworkingServices,
+                    StartedBy = first.StartedBy,
+                    Head = first.Head,
+                    FirstSeenAt = first.FirstSeenAt,
+                    LastActivityAt = info.LastActivityAt,
+                    TotalBytesReceived = (previous?.TotalBytesReceived ?? 0) + info.TotalBytesReceived,
+                    TotalBytesSent = (previous?.TotalBytesSent ?? 0) + info.TotalBytesSent,
+                    LocalBytesReceived = (previous?.LocalBytesReceived ?? 0) + info.LocalBytesReceived,
+                    LocalBytesSent = (previous?.LocalBytesSent ?? 0) + info.LocalBytesSent,
+                    RepeatedBytesReceived = (previous?.RepeatedBytesReceived ?? 0) + info.RepeatedBytesReceived,
+                    RepeatedBytesSent = (previous?.RepeatedBytesSent ?? 0) + info.RepeatedBytesSent,
+                    ProxyBytesReceived = (previous?.ProxyBytesReceived ?? 0) + info.ProxyBytesReceived,
+                    ProxyBytesSent = (previous?.ProxyBytesSent ?? 0) + info.ProxyBytesSent,
+                    IsProxy = previous?.IsProxy == true || (info.IsProxy &&
+                        (info.TotalBytesReceived != 0 || info.TotalBytesSent != 0 ||
+                         info.ProxyBytesReceived != 0 || info.ProxyBytesSent != 0)),
+                    BytesBeforeHead = (previous?.BytesBeforeHead ?? 0) + info.BytesBeforeHead,
+                    LocalBytesBeforeHead = (previous?.LocalBytesBeforeHead ?? 0) + info.LocalBytesBeforeHead,
+                    RepeatedLocalBytes = (previous?.RepeatedLocalBytes ?? 0) + info.RepeatedLocalBytes
+                };
                 return true;
             });
         }
@@ -680,16 +697,16 @@ public class TrafficMonitor : ITrafficMonitor, IDisposable
     private sealed record Held(ProcessTrafficInfo Info, IHeldProcess Process, Moment Since, DateTime HeldAt);
 
     /// <summary>The speeds from the last closed window. Reading it changes nothing.</summary>
-    public TrafficSnapshot TakeSnapshot()
+    public TrafficSnapshot TakeSnapshot(bool includeProcesses = true)
     {
         long totalDown = 0, totalUp = 0, internetDown = 0, internetUp = 0;
-        var processes = new List<ProcessTrafficInfo>();
+        var processes = includeProcesses ? new List<ProcessTrafficInfo>() : null;
 
         foreach (var (pid, info) in _processes)
         {
             long down = info.CurrentDownloadBytesPerSecond;
             long up = info.CurrentUploadBytesPerSecond;
-            processes.Add(Copy(info, down, up));
+            processes?.Add(Copy(info, down, up));
             if (_counters.TryGetValue(pid, out var counter))
             {
                 // Never past the whole: a packet can be counted, or a window closed, between two reads.
@@ -704,7 +721,7 @@ public class TrafficMonitor : ITrafficMonitor, IDisposable
 
         return new TrafficSnapshot
         {
-            Processes = processes,
+            Processes = processes ?? (IReadOnlyList<ProcessTrafficInfo>)Array.Empty<ProcessTrafficInfo>(),
             TotalDownloadBytesPerSecond = totalDown,
             TotalUploadBytesPerSecond = totalUp,
             InternetDownloadBytesPerSecond = internetDown,
@@ -746,12 +763,15 @@ public class TrafficMonitor : ITrafficMonitor, IDisposable
                 long localUp = Math.Min(up, info.LocalBytesSent - mark.LocalSent);
                 long repeatedDown = Math.Min(down - localDown, info.RepeatedBytesReceived - mark.RepeatedReceived);
                 long repeatedUp = Math.Min(up - localUp, info.RepeatedBytesSent - mark.RepeatedSent);
+                var proxyDown = info.ProxyBytesReceived;
+                var proxyUp = info.ProxyBytesSent;
                 _usageMarks[info] = (received, sent, mark.LocalReceived + localDown, mark.LocalSent + localUp,
-                    mark.RepeatedReceived + repeatedDown, mark.RepeatedSent + repeatedUp);
+                    mark.RepeatedReceived + repeatedDown, mark.RepeatedSent + repeatedUp, proxyDown, proxyUp);
                 totalDown += down - repeatedDown;
                 totalUp += up - repeatedUp;
                 processes.Add(new ProcessUsageDelta(info.ProcessId, info.ProcessName, down, up, localDown, localUp,
-                    repeatedDown, repeatedUp, info.ProcessPath));
+                    repeatedDown, repeatedUp, info.ProcessPath, proxyDown - mark.ProxyReceived,
+                    proxyUp - mark.ProxySent, info.IsProxy));
             }
 
             foreach (var info in _usageMarks.Keys.Where(info => !seen.Contains(info)).ToList())
@@ -787,6 +807,9 @@ public class TrafficMonitor : ITrafficMonitor, IDisposable
         CurrentUploadBytesPerSecond = up,
         TotalBytesReceived = info.TotalBytesReceived,
         TotalBytesSent = info.TotalBytesSent,
+        ProxyBytesReceived = info.ProxyBytesReceived,
+        ProxyBytesSent = info.ProxyBytesSent,
+        IsProxy = info.IsProxy,
         LocalBytesReceived = info.LocalBytesReceived,
         LocalBytesSent = info.LocalBytesSent,
         DownloadLimitBytesPerSecond = info.DownloadLimitBytesPerSecond,

@@ -24,15 +24,45 @@ public sealed class TopApplicationRow : INotifyPropertyChanged
 {
     public HistoryTarget Target { get; init; } = HistoryTarget.All;
     public string ProcessName => Target.ProcessName;
-    public long BytesReceived { get; init; }
-    public long BytesSent { get; init; }
+    public long BytesReceived { get; private set; }
+    public long BytesSent { get; private set; }
     public long TotalBytes => BytesReceived + BytesSent;
-    public double SharePercent { get; init; }
+    public double SharePercent { get; internal set; }
 
-    public string DownloadedDisplay => ByteFormatting.FormatBytes(BytesReceived);
-    public string UploadedDisplay => ByteFormatting.FormatBytes(BytesSent);
-    public string TotalDisplay => ByteFormatting.FormatBytes(TotalBytes);
-    public string ShareDisplay => string.Create(ByteFormatting.Numbers, $"{SharePercent:0.0}%");
+    private bool _unknown;
+    private bool _isProxy;
+    private long _proxyDown, _proxyUp;
+    public bool HasProxyBadge => _isProxy || _proxyDown > 0 || _proxyUp > 0;
+    public string? ProxyBadge => !HasProxyBadge ? null
+        : LocalizationManager.Text(_isProxy ? "History_ProxyBadge" : "History_ForwardedBadge");
+    public string? ProxyHint => !HasProxyBadge ? null
+        : _isProxy ? LocalizationManager.Text("History_ProxyHint")
+        : LocalizationManager.Format("History_ForwardedHint", ByteFormatting.FormatBytes(_proxyDown), ByteFormatting.FormatBytes(_proxyUp));
+
+    internal bool UpdateTraffic(HistoryViewModel.TopEntry entry, long? total)
+    {
+        var down = entry.Ranked.Down ?? 0;
+        var up = entry.Ranked.Up ?? 0;
+        var unknown = entry.Ranked.Total is null;
+        var share = total > 0 ? (down + up) * 100.0 / total.Value : 0;
+        if (BytesReceived == down && BytesSent == up && SharePercent == share && _unknown == unknown
+            && _isProxy == entry.IsProxy && _proxyDown == entry.ProxyBytesReceived && _proxyUp == entry.ProxyBytesSent)
+            return false;
+        BytesReceived = down;
+        BytesSent = up;
+        SharePercent = share;
+        _unknown = unknown;
+        _isProxy = entry.IsProxy;
+        _proxyDown = entry.ProxyBytesReceived;
+        _proxyUp = entry.ProxyBytesSent;
+        RefreshLabels();
+        return true;
+    }
+
+    public string DownloadedDisplay => _unknown ? "—" : ByteFormatting.FormatBytes(BytesReceived);
+    public string UploadedDisplay => _unknown ? "—" : ByteFormatting.FormatBytes(BytesSent);
+    public string TotalDisplay => _unknown ? "—" : ByteFormatting.FormatBytes(TotalBytes);
+    public string ShareDisplay => _unknown ? "—" : string.Create(ByteFormatting.Numbers, $"{SharePercent:0.0}%");
 
     private HistoryProgramInfo? _info;
     private bool _reading;

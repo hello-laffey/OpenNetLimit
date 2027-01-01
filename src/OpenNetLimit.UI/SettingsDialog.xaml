@@ -77,6 +77,7 @@
                          AutomationProperties.Name="{loc:Loc Settings_SectionsAutomation}">
                     <ListBoxItem Content="{loc:Loc Settings_SectionDisplay}"/>
                     <ListBoxItem Content="{loc:Loc Settings_SectionBehavior}"/>
+                    <ListBoxItem x:Name="StorageItem" Content="{loc:Loc Storage_Title}"/>
                     <ListBoxItem Content="{loc:Loc Settings_SectionAutoPause}"/>
                     <ListBoxItem Content="{loc:Loc Settings_SectionMetered}"/>
                     <ListBoxItem Content="{loc:Loc Settings_RetentionLabel}"/>
@@ -127,6 +128,29 @@
                                       AutomationProperties.Name="{loc:Loc Tray_CloseToTray}"/>
                             <CheckBox x:Name="StartMinimizedCheck" Content="{loc:Loc Tray_StartMinimized}"
                                       AutomationProperties.Name="{loc:Loc Tray_StartMinimized}"/>
+                            <StackPanel x:Name="PortableSection" Margin="0,12,0,0">
+                                <CheckBox x:Name="PortableMonitorCheck" AutomationProperties.Name="{loc:Loc Setup_MonitorOnly}">
+                                    <TextBlock Text="{loc:Loc Setup_MonitorOnly}" TextWrapping="Wrap"/>
+                                </CheckBox>
+                                <TextBlock Text="{loc:Loc Portable_SettingsHint}" Style="{StaticResource FieldHint}"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <Border x:Name="StorageSection" Style="{StaticResource CardBorder}" Margin="0,0,0,12">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,8">
+                                <Button x:Name="ChooseStorageButton" DockPanel.Dock="Right" Content="{loc:Loc Storage_Choose}"
+                                        Click="OnChooseStorage" Margin="8,0,0,0" ToolTipService.ShowOnDisabled="True"/>
+                                <TextBlock Text="{loc:Loc Storage_Title}" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <TextBlock Text="{loc:Loc Storage_Engine}" Style="{StaticResource FieldLabel}"/>
+                            <TextBox x:Name="StorageEnginePath" IsReadOnly="True" AutomationProperties.Name="{loc:Loc Storage_Engine}"
+                                     HorizontalScrollBarVisibility="Auto" Margin="0,0,0,8"/>
+                            <TextBlock Text="{loc:Loc Storage_Profile}" Style="{StaticResource FieldLabel}"/>
+                            <TextBox x:Name="StorageProfilePath" IsReadOnly="True" AutomationProperties.Name="{loc:Loc Storage_Profile}"
+                                     HorizontalScrollBarVisibility="Auto"/>
+                            <TextBlock x:Name="StorageHint" Style="{StaticResource FieldHint}" Text="{loc:Loc Storage_Hint}"/>
                         </StackPanel>
                     </Border>
 

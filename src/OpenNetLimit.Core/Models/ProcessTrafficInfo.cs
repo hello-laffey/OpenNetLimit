@@ -70,6 +70,27 @@ public class ProcessTrafficInfo
         set => Volatile.Write(ref _totalBytesSent, value);
     }
 
+    // Only the client side of a recognized loopback proxy. Keep the line and quota counters untouched.
+    private long _proxyBytesReceived;
+    private long _proxyBytesSent;
+
+    public long ProxyBytesReceived
+    {
+        get => Volatile.Read(ref _proxyBytesReceived);
+        init => _proxyBytesReceived = value;
+    }
+
+    public long ProxyBytesSent
+    {
+        get => Volatile.Read(ref _proxyBytesSent);
+        init => _proxyBytesSent = value;
+    }
+
+    public bool IsProxy { get; set; }
+
+    public void AddProxyBytes(int bytes, bool upload) =>
+        Interlocked.Add(ref upload ? ref _proxyBytesSent : ref _proxyBytesReceived, bytes);
+
     private long _localBytesReceived;
 
     /// <summary>The part of <see cref="TotalBytesReceived"/> that came from the local network. The rest is internet traffic.</summary>
@@ -95,13 +116,21 @@ public class ProcessTrafficInfo
     /// VPN's tunnel or as its encrypted side, and counts for the PC there. The PC's total leaves it out.
     /// </summary>
     [JsonIgnore]
-    public long RepeatedBytesReceived => Volatile.Read(ref _repeatedBytesReceived);
+    public long RepeatedBytesReceived
+    {
+        get => Volatile.Read(ref _repeatedBytesReceived);
+        init => _repeatedBytesReceived = value;
+    }
 
     private long _repeatedBytesSent;
 
     /// <summary><see cref="RepeatedBytesReceived"/> for uploads.</summary>
     [JsonIgnore]
-    public long RepeatedBytesSent => Volatile.Read(ref _repeatedBytesSent);
+    public long RepeatedBytesSent
+    {
+        get => Volatile.Read(ref _repeatedBytesSent);
+        init => _repeatedBytesSent = value;
+    }
 
     private long _repeatedLocalBytes;
 

@@ -39,10 +39,10 @@ public sealed class SettingsAndUnitsTests
         Assert.Equal(CheckMark.Missing, SetupCheck.Admin(false).Mark);
         Assert.Equal((CheckMark.Ok, ServiceFix.None), Of(SetupCheck.Service(ServiceInstallState.Installed, true, canInstall: true)));
         Assert.Equal((CheckMark.Missing, ServiceFix.Start), Of(SetupCheck.Service(ServiceInstallState.Installed, false, canInstall: true)));
-        Assert.Equal((CheckMark.Missing, ServiceFix.Install), Of(SetupCheck.Service(ServiceInstallState.NotInstalled, null, canInstall: true)));
+        Assert.Equal((CheckMark.Ok, ServiceFix.Install), Of(SetupCheck.Service(ServiceInstallState.NotInstalled, null, canInstall: true)));
         Assert.Equal((CheckMark.Unknown, ServiceFix.None), Of(SetupCheck.Service(ServiceInstallState.Installed, null, canInstall: true)));
 
-        // Installed by the setup there's no script to run, so it says how to install instead.
+        // An incomplete package cannot offer the optional installer.
         var noScript = SetupCheck.Service(ServiceInstallState.NotInstalled, null, canInstall: false);
         Assert.Equal(ServiceFix.None, noScript.Fix);
         Assert.Equal(LocalizationManager.Text("Setup_CheckServiceMissingSetup"), noScript.Text);
@@ -743,7 +743,8 @@ public sealed class SettingsAndUnitsTests
                 stream.SetLength(IpcProtocol.MaxElevatedRequestLength + 1);
             var small = Path.Combine(folder, "small.json");
             File.WriteAllText(small, """{"version":1}""");
-            using var viewModel = new MainViewModel();
+            // A test must never send RESTORE to an installed service.
+            using var viewModel = new MainViewModel(false, false, connect: false);
 
             await viewModel.RestoreSetupAsync(big);
             var refused = viewModel.Notice.Text;

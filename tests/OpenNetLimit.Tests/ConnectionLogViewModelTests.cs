@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using OpenNetLimit.Core.IPC;
 using OpenNetLimit.Engine.Monitoring;
 using OpenNetLimit.UI.Services;
 using OpenNetLimit.UI.ViewModels;
@@ -122,6 +123,29 @@ public sealed class ConnectionLogViewModelTests
     }
 
     [Fact]
+    public void Observations_OnlyShowAndCopyTheLatest200_EvenOnFirstLoad()
+    {
+        WpfApp.RunAndWait(async () =>
+        {
+            var payload = JsonSerializer.Serialize(Enumerable.Range(1, 205).Select(sequence => new
+            {
+                sequence, action = "Observed", localEndpoint = $"10.0.0.1:{sequence}"
+            }));
+            var log = new ConnectionLogViewModel(_ => Task.FromResult<string?>(payload), () => true)
+            {
+                MonitorOnly = true
+            };
+            await log.LoadAsync();
+
+            Assert.Equal(Enumerable.Range(6, 200).Reverse().Select(n => (long)n), log.Entries.Select(row => row.Sequence));
+            var lines = log.BuildCopyText().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+            Assert.EndsWith("\tLocal", lines[0]);
+            Assert.EndsWith("\t10.0.0.1:205", lines[1]);
+            Assert.EndsWith("\t10.0.0.1:6", lines[^1]);
+        });
+    }
+
+    [Fact]
     public void Polling_UnchangedOrPrepended_PreservesExistingRowInstances()
     {
         WpfApp.RunAndWait(async () =>
@@ -236,6 +260,7 @@ public sealed class ConnectionLogViewModelTests
                     processName = "telemetry",
                     action = "Blocked",
                     protocol = "UDP",
+                    route = "Direct",
                     localEndpoint = "192.168.1.10:50003",
                     remoteEndpoint = "203.0.113.9:443",
                     remoteDomain = "metrics.example.net",
@@ -248,10 +273,14 @@ public sealed class ConnectionLogViewModelTests
             var text = vm.BuildCopyText();
             var lines = text.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
             Assert.Equal(2, lines.Length);
-            Assert.StartsWith("Time\tProcess\tAction\tProtocol\tRemote\tRule", lines[0]);
+            Assert.StartsWith("Time\tProcess\tAction\tProtocol\tRoute\tRemote\tRule", lines[0]);
             var columns = lines[1].Split('\t');
-            Assert.Equal(6, columns.Length);
-            Assert.Equal("Block multi line", columns[5]);
+            Assert.Equal("Direct", columns[4]);
+            Assert.Equal("Block multi line", columns[6]);
+            vm.SearchText = LocalizationManager.Text("Route_Direct");
+            Assert.True(vm.HasVisibleEntries);
+            vm.SearchText = LocalizationManager.Text("Route_ProxyClient");
+            Assert.False(vm.HasVisibleEntries);
         });
     }
 
@@ -267,11 +296,24 @@ public sealed class ConnectionLogViewModelTests
                 Assert.Equal(LocalizationManager.Text("Tab_ConnectionLog"), tab.Header);
 
                 var grid = Assert.IsType<System.Windows.Controls.DataGrid>(window.FindName("ConnectionLogGrid"));
-                Assert.Equal(6, grid.Columns.Count);
+                Assert.Contains(grid.Columns, column => column.SortMemberPath == nameof(ConnectionLogRow.RouteDisplay));
                 Assert.Equal(LocalizationManager.Text("ConnLog_Automation"), AutomationProperties.GetName(grid));
 
                 var search = Assert.IsType<System.Windows.Controls.TextBox>(window.FindName("ConnectionLogSearchBox"));
                 Assert.Equal(LocalizationManager.Text("ConnLog_SearchAutomation"), AutomationProperties.GetName(search));
+
+                var main = Assert.IsType<MainViewModel>(window.DataContext);
+                var log = main.ConnectionLogViewModel;
+                log.IsFilterWaiting = true;
+                main.ApplyEngineStatus(new DiagnosticInfo { MonitorOnly = true, Running = true }, announceUnload: false);
+                Assert.True(log.IsFilterAll);
+                Assert.False(log.ShowsActionFilters);
+                Assert.Contains("ETW", log.Subtitle);
+                Assert.Equal(LocalizationManager.Text("ConnLog_ColumnLocal"), log.DetailColumnHeader);
+
+                main.ApplyEngineStatus(new DiagnosticInfo { Running = true }, announceUnload: false);
+                Assert.True(log.ShowsActionFilters);
+                Assert.Equal(LocalizationManager.Text("ConnLog_ColumnRule"), log.DetailColumnHeader);
             }
             finally
             {

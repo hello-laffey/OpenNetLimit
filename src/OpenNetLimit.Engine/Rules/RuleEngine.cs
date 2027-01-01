@@ -18,6 +18,9 @@ public class RuleEngine : IRuleEngine
     private volatile BandwidthRule[] _snapshot = [];
     private volatile bool _hasCountryRules;
 
+    /// <summary>Read the published list itself so the first rule takes effect on the next lookup.</summary>
+    internal bool HasRules => _snapshot.Length != 0;
+
     /// <summary>True when at least one enabled rule carries a CountryFilter; lets the packet loop skip GeoIP otherwise.</summary>
     internal bool HasCountryRules => _hasCountryRules;
 

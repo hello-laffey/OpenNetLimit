@@ -45,6 +45,61 @@ public sealed class PeriodicMaintenanceRunnerTests : IDisposable
     }
 
     [Fact]
+    public void ResetClearsBothPeriodsPeaksAndUnwrittenIntervalsButKeepsRetention()
+    {
+        var runner = Start(new UnsavedHistory(maxRows: 1));
+        var db = _controlPlane.StatsProvider!;
+        var keep = new HistoryRetention { HourlyDays = 30, DailyDays = 365 };
+        runner.SetRetention(keep);
+        _monitor.Next(new TrafficUsageDelta
+        {
+            Timestamp = Now, LineDownloadBytesPerSecond = 8200,
+            Processes = [new ProcessUsageDelta(1, "saved", 1024, 0)]
+        });
+        runner.RecordStats();
+        Assert.Equal(8200, db.SuggestPcLimit().HighestDownloadBytesPerSecond);
+        var write = runner.WriteUsage;
+        runner.WriteUsage = (_, _) => throw new SqliteException("stuck", 5);
+        _monitor.Next(Now.AddHours(-1), ("old", 5, 0));
+        runner.RecordStats();
+        _monitor.Next(Now, ("unsaved", 6, 0));
+        runner.RecordStats();
+        Assert.Contains("missing", _controlPlane.HistoryProblem);
+        _monitor.Next(Now, ("pending", 7, 0));
+        _controlPlane.ResetHistoryHandler!();
+        Assert.Null(_controlPlane.HistoryProblem);
+        Assert.Empty(db.GetTopProcesses());
+        Assert.Empty(db.GetHourlyStats("saved"));
+        Assert.Equal(0, db.SuggestPcLimit().HighestDownloadBytesPerSecond);
+        Assert.Equal(keep, runner.RetentionStatus.Retention);
+
+        runner.WriteUsage = write;
+        _monitor.Next(Now, ("new", 8, 9));
+        runner.RecordStats();
+        Assert.Equal("new", Assert.Single(db.GetTopProcesses()).ProcessName);
+        Assert.Equal((8, 9), Total(db.GetHourlyStats("new")));
+    }
+
+    [Fact]
+    public void FailedResetRollsBackEarlierDeletesAndRetriesTheInFlightIntervalOnce()
+    {
+        var runner = Start();
+        var db = _controlPlane.StatsProvider!;
+        _monitor.Next(Now, ("browser", 10, 20));
+        runner.RecordStats();
+        Sql("CREATE TRIGGER stuck BEFORE DELETE ON traffic_daily BEGIN SELECT RAISE(ABORT, 'stuck'); END;");
+        _monitor.Next(Now, ("browser", 1, 2));
+        Assert.Throws<SqliteException>(() => _controlPlane.ResetHistoryHandler!());
+        Assert.Equal((10, 20), Total(db.GetHourlyStats("browser")));
+        Sql("DROP TRIGGER stuck;");
+        _monitor.Next(Now, ("browser", 100, 200));
+        runner.RecordStats();
+        runner.RecordStats();
+        Assert.Equal((111, 222), Total(db.GetHourlyStats("browser")));
+        Assert.Equal((111, 222), Total(db.GetDailyStats("browser")));
+    }
+
+    [Fact]
     public void AWriteThatFailsOnce_GoesInWithTheNextOne()
     {
         var runner = Start();
@@ -71,6 +126,85 @@ public sealed class PeriodicMaintenanceRunnerTests : IDisposable
         Assert.Equal((50, 5), Total(stats.GetHourlyStats("chrome", 2)));
         Assert.Contains("database is locked", whileFailing);
         Assert.Null(_controlPlane.HistoryProblem);
+    }
+
+    [Fact]
+    public void AQuietInterval_StillRetriesHistory_AndSpeedSamplesAloneAreSaved()
+    {
+        var runner = Start();
+        Sql("CREATE TRIGGER stuck BEFORE INSERT ON traffic_daily BEGIN SELECT RAISE(ABORT, 'stuck'); END;");
+        _monitor.Next(Now, ("steam", 1000, 100));
+        runner.RecordStats();
+        Assert.Contains("stuck", _controlPlane.HistoryProblem);
+        Sql("DROP TRIGGER stuck;");
+
+        _monitor.Next(Now, ("steam", 0, 0));
+        runner.RecordStats();
+        Assert.Null(_controlPlane.HistoryProblem);
+        var db = _controlPlane.StatsProvider!;
+        Assert.Equal((1000, 100), Total(db.GetHourlyStats("steam", 2)));
+
+        _monitor.Next(new TrafficUsageDelta { Timestamp = Now, LineUploadBytesPerSecond = 2500 });
+        runner.RecordStats();
+        Assert.Equal(2500, db.SuggestPcLimit().HighestUploadBytesPerSecond);
+        Assert.Equal((1000, 100), Total(db.GetDailyStats("steam", 1)));
+    }
+
+    [Fact]
+    public void ProxyOnlyWriteIsRetriedWithBothLinePeaksAndTheForwardingFlag()
+    {
+        var runner = Start();
+        Sql("CREATE TRIGGER stuck BEFORE INSERT ON traffic_daily BEGIN SELECT RAISE(ABORT, 'stuck'); END;");
+        _monitor.Next(new TrafficUsageDelta
+        {
+            Timestamp = Now,
+            Processes = [new ProcessUsageDelta(1, "turbo", 0, 0, ProxyBytesSent: 10)]
+        });
+        runner.RecordStats();
+        Assert.Contains("stuck", _controlPlane.HistoryProblem);
+
+        _monitor.Next(new TrafficUsageDelta
+        {
+            Timestamp = Now,
+            LineDownloadBytesPerSecond = 40,
+            Processes =
+            [
+                new ProcessUsageDelta(2, "turbo", 0, 0, ProxyBytesReceived: 1000, ProxyBytesSent: 20),
+                new ProcessUsageDelta(3, "relay", 900, 25)
+            ]
+        });
+        runner.RecordStats();
+        _monitor.Next(new TrafficUsageDelta
+        {
+            Timestamp = Now, LineDownloadBytesPerSecond = 20, LineUploadBytesPerSecond = 5,
+            Processes = [new ProcessUsageDelta(3, "relay", 100, 7, IsProxy: true)]
+        });
+        runner.RecordStats();
+        Sql("DROP TRIGGER stuck;");
+        runner.RecordStats();
+
+        var db = _controlPlane.StatsProvider!;
+        var client = Assert.Single(db.GetHourlyStats("turbo"));
+        Assert.Equal((1000, 30), (client.ProxyBytesReceived, client.ProxyBytesSent));
+        Assert.True(Assert.Single(db.GetDailyStats("relay")).IsProxy);
+        var day = Assert.Single(db.GetDailyStats(null));
+        Assert.Equal((1000, 32), (day.BytesReceived, day.BytesSent));
+        var peak = db.SuggestPcLimit();
+        Assert.Equal((40, 5), (peak.HighestDownloadBytesPerSecond, peak.HighestUploadBytesPerSecond));
+    }
+
+    [Fact]
+    public void SpeedOnlyRetriesAreBoundedAndCanShareTheirSlotWithAnAppInTheSameHour()
+    {
+        var unsaved = new UnsavedHistory(maxRows: 1);
+        unsaved.Add(new TrafficUsageDelta { Timestamp = Now.AddHours(-1), LineDownloadBytesPerSecond = 90 });
+        unsaved.Add(new TrafficUsageDelta { Timestamp = Now, LineDownloadBytesPerSecond = 50 });
+        unsaved.Add(Usage(Now, ("sync", 100, 10)));
+
+        var kept = Assert.Single(unsaved.ByHour());
+        Assert.Equal(50, kept.LineDownloadBytesPerSecond);
+        Assert.Equal(100, kept.TotalBytesReceived);
+        Assert.Equal((Now.AddHours(-1), Now.AddHours(-1)), unsaved.DroppedHours);
     }
 
     [Fact]
@@ -440,10 +574,12 @@ public sealed class PeriodicMaintenanceRunnerTests : IDisposable
     {
         private readonly Queue<TrafficUsageDelta> _next = new();
 
-        public void Next(DateTime at, params (string Name, long Received, long Sent)[] apps)
+        public void Next(DateTime at, params (string Name, long Received, long Sent)[] apps) => Next(Usage(at, apps));
+
+        public void Next(TrafficUsageDelta usage)
         {
             lock (_next)
-                _next.Enqueue(Usage(at, apps));
+                _next.Enqueue(usage);
         }
 
         public TrafficUsageDelta TakeUsage()
@@ -453,13 +589,13 @@ public sealed class PeriodicMaintenanceRunnerTests : IDisposable
         }
 
         public void RecordBytes(uint processId, string processName, int byteCount, bool isUpload, string? processPath = null,
-            DateTime? namedAt = null, long? namedAtTickMs = null, TrafficScope scope = TrafficScope.Internet, bool repeated = false)
+            DateTime? namedAt = null, long? namedAtTickMs = null, TrafficScope scope = TrafficScope.Internet, bool repeated = false, bool viaProxy = false)
         {
         }
 
         public ProcessTrafficInfo? GetProcessInfo(uint processId) => null;
         public IReadOnlyList<ProcessTrafficInfo> GetAllProcesses() => [];
-        public TrafficSnapshot TakeSnapshot() => new();
+        public TrafficSnapshot TakeSnapshot(bool includeProcesses = true) => new();
         public event Action<TrafficSnapshot>? OnSnapshot { add { } remove { } }
     }
 

@@ -20,6 +20,7 @@ public enum WindowCloseAction
 public sealed record UiPreferencesData
 {
     public bool CloseToTray { get; init; }
+    public bool PortableMonitorOnly { get; init; } = true;
     public bool UseBitsPerSecond { get; init; }
 
     /// <summary>The text size picked in Settings. Null until one is, which follows Windows' own.</summary>

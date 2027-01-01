@@ -89,7 +89,8 @@ if (Test-Path -LiteralPath $eventLogKey) {
 }
 
 Write-Host 'OpenNetLimit was removed.'
-$dataFolder = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) $serviceName
+$customRoot = Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\OpenNetLimit' -Name DataRoot -ErrorAction SilentlyContinue
+$dataFolder = if ($customRoot) { Join-Path $customRoot 'Engine' } else { Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) $serviceName }
 if (Test-Path -LiteralPath $dataFolder) {
     Write-Host "Your rules and traffic history are still in $dataFolder. To delete them too, run .\onl.exe data remove."
 }

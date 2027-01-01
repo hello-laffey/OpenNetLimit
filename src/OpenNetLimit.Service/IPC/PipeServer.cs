@@ -673,7 +673,7 @@ public class PipeServer
     private static readonly HashSet<string> RuleChanges = new(StringComparer.OrdinalIgnoreCase)
     {
         "ADD_RULE", "REMOVE_RULE", "UPDATE_RULE", "IMPORT_RULES", "REPLACE_RULES", "ADD_ALERT_RULE", "UPDATE_ALERT_RULE", "REMOVE_ALERT_RULE",
-        "SET_PC_LIMIT", "CHANGE_PC_LIMIT", "SET_AUTO_PAUSE", "ADD_PROFILE", "USE_PROFILE", "DELETE_PROFILE", "SET_PROFILE_TRIGGERS", "SET_HISTORY",
+        "SET_PC_LIMIT", "CHANGE_PC_LIMIT", "SET_AUTO_PAUSE", "ADD_PROFILE", "USE_PROFILE", "DELETE_PROFILE", "SET_PROFILE_TRIGGERS", "SET_HISTORY", "STATS_RESET",
         "SET_METERED_NETWORKS", "SET_PROFILE_PC_LIMIT", "RESTORE", "PREVIEW_RESTORE"
     };
 
@@ -681,7 +681,7 @@ public class PipeServer
     {
         if (_controlPlane.MonitorOnly && (action is "BACKUP" or "EXPORT_RULES" ||
             IpcProtocol.RequiresAdmin(action) && action is not ("ADD_ALERT_RULE" or "UPDATE_ALERT_RULE" or "REMOVE_ALERT_RULE"
-                or "SET_HISTORY" or "SET_API_KEY" or "CLEAR_API_KEY" or "SET_REST_API" or "GEOIP")))
+                or "SET_HISTORY" or "STATS_RESET" or "SET_API_KEY" or "CLEAR_API_KEY" or "SET_REST_API" or "GEOIP")))
             return ErrorResponse(ControlPlaneState.MonitorOnlyRefusal);
         if (_controlPlane.ChangesRefused is { } refused && RuleChanges.Contains(action))
             return ErrorResponse(refused);
@@ -693,7 +693,8 @@ public class PipeServer
     {
         return action switch
         {
-            "SNAPSHOT" => Task.FromResult(JsonSerializer.Serialize(_trafficMonitor.TakeSnapshot(), JsonOptions)),
+            "SNAPSHOT" => Task.FromResult(JsonSerializer.Serialize(
+                _trafficMonitor.TakeSnapshot(includeProcesses: payload != "rates"), JsonOptions)),
             "RULES" => Task.FromResult(JsonSerializer.Serialize(RuleList.Of(_ruleEngine, JsonOptions, _trafficMonitor, _controlPlane), JsonOptions)),
             "EXPLAIN_RULES" => Task.FromResult(ExplainRules(payload)),
             "PROCESSES" => Task.FromResult(JsonSerializer.Serialize(_trafficMonitor.GetAllProcesses(), JsonOptions)),
@@ -703,6 +704,8 @@ public class PipeServer
             "STATS_HOURLY" => Task.FromResult(HistoryRead(() => GetStats(payload, HistoryReport.Hourly))),
             "STATS_DAILY" => Task.FromResult(HistoryRead(() => GetStats(payload, HistoryReport.Daily))),
             "STATS_TOP" => Task.FromResult(HistoryRead(() => GetStats(payload, HistoryReport.Top))),
+            "STATS_SESSION" => Task.FromResult(JsonSerializer.Serialize(SessionTraffic.Top(_trafficMonitor.GetUsageTotals()), JsonOptions)),
+            "STATS_RESET" => Task.FromResult(ResetHistory(payload)),
             "QUOTAS" => Task.FromResult(GetQuotas()),
             "ALERT_RULES" => Task.FromResult(JsonSerializer.Serialize(_alertTracker.GetRules(), JsonOptions)),
             "ALERT_EVENTS" => Task.FromResult(JsonSerializer.Serialize(_alertTracker.GetRecentEvents(), JsonOptions)),
@@ -1070,6 +1073,24 @@ public class PipeServer
         return WholePcLimitChange.Parse(payload, out var problem) is { } parsed
             ? JsonSerializer.Serialize(change(parsed), JsonOptions)
             : ErrorResponse(problem!);
+    }
+
+    private string ResetHistory(string payload)
+    {
+        if (payload != "CONFIRM")
+            return ErrorResponse("history reset requires explicit confirmation");
+        if (_controlPlane.ResetHistoryHandler is not { } reset)
+            return ErrorResponse("stats unavailable");
+        try
+        {
+            reset();
+            return JsonSerializer.Serialize(new { ok = true }, JsonOptions);
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or InvalidOperationException or IOException)
+        {
+            _logger.LogWarning(ex, "Could not reset traffic history");
+            return ErrorResponse(ex.Message);
+        }
     }
 
     private string SetHistoryRetention(string payload)

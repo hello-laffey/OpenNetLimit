@@ -67,7 +67,6 @@
   <data name="Resume_Done_Title" xml:space="preserve"><value>Resumed</value></data>
   <data name="Resume_StayNotCleared_Body" xml:space="preserve"><value>The choice to stay paused couldn't be cleared, so OpenNetLimit comes up paused again after a restart.</value></data>
   <data name="Resume_Failed_Title" xml:space="preserve"><value>Couldn't resume</value></data>
-  <data name="ServiceStatus_Automation" xml:space="preserve"><value>Service status</value></data>
   <data name="SetLimit_DownloadAutomation" xml:space="preserve"><value>Download limit in KB/s</value></data>
   <data name="SetLimit_DownloadLabel" xml:space="preserve"><value>Download</value></data>
   <data name="SetLimit_InvalidMessage" xml:space="preserve"><value>Enter a speed, 0 or higher: a whole number in the unit shown, like 1500, or one with its unit, like 20 Mbps or 2.5 MB/s.</value></data>
@@ -81,12 +80,12 @@
   <data name="SetLimit_UploadLabel" xml:space="preserve"><value>Upload</value></data>
   <data name="SetLimit_ZeroHint" xml:space="preserve"><value>0 means no limit that way.</value></data>
   <data name="Setup_ReadyBodyPrimary" xml:space="preserve"><value>The main window lists every app that uses the network, with its speed right now.</value></data>
-  <data name="Setup_ReadyBodySecondary" xml:space="preserve"><value>Type a limit in an app's row, or right-click it for more. Closing the window can leave OpenNetLimit in the system tray.</value></data>
+  <data name="Setup_ReadyBodySecondary" xml:space="preserve"><value>Portable mode stops when you exit the app, not when you hide it in the tray. An installed service keeps running.</value></data>
   <data name="Setup_ReadyHint" xml:space="preserve"><value>Choose Finish to open it.</value></data>
   <data name="Setup_ReadyTitle" xml:space="preserve"><value>Ready to go</value></data>
   <data name="Setup_RequirementsAntivirus" xml:space="preserve"><value>Only limits and blocking need WinDivert. If security software blocks the driver, use monitor-only mode without disabling protection.</value></data>
   <data name="Setup_RequirementsStorage" xml:space="preserve"><value>Rules, history and logs are saved on this PC, in:</value></data>
-  <data name="Setup_RequirementsTitle" xml:space="preserve"><value>What it needs</value></data>
+  <data name="Setup_RequirementsTitle" xml:space="preserve"><value>How to run</value></data>
   <data name="Setup_Title" xml:space="preserve"><value>Set up OpenNetLimit</value></data>
   <data name="Setup_WelcomeHint" xml:space="preserve"><value>Two short steps: what it needs, then how to start.</value></data>
   <data name="Setup_WelcomeTitle" xml:space="preserve"><value>Welcome to OpenNetLimit</value></data>
@@ -94,14 +93,14 @@
   <data name="Status_Connecting" xml:space="preserve"><value>Connecting…</value></data>
   <data name="Status_Disconnected" xml:space="preserve"><value>Disconnected</value></data>
   <data name="Status_EngineFailed" xml:space="preserve"><value>Couldn't start</value></data>
-  <data name="Status_EngineFailed_Detail" xml:space="preserve"><value>The service is running but couldn't start packet filtering. Details are in C:\ProgramData\OpenNetLimit\last-error.txt.</value></data>
+  <data name="Status_EngineFailed_Detail" xml:space="preserve"><value>The engine could not start filtering. See last-error.txt in the engine data folder shown in Settings.</value></data>
   <data name="Status_Paused" xml:space="preserve"><value>Paused</value></data>
   <data name="Status_Paused_Detail" xml:space="preserve"><value>Packet filtering is off and the WinDivert driver is unloaded. Click Resume above or use the tray menu.</value></data>
   <data name="Status_ServiceDisconnected" xml:space="preserve"><value>Service disconnected</value></data>
-  <data name="Status_ServiceNotInstalled" xml:space="preserve"><value>Service not installed</value></data>
-  <data name="Status_ServiceNotInstalled_Detail" xml:space="preserve"><value>Install it with the OpenNetLimit setup. If you use the ZIP, run Install-Service.ps1 from an administrator PowerShell in that folder.</value></data>
+  <data name="Status_ServiceNotInstalled" xml:space="preserve"><value>Engine offline</value></data>
+  <data name="Status_ServiceNotInstalled_Detail" xml:space="preserve"><value>Select Start monitoring and allow administrator access. No Windows service is required.</value></data>
   <data name="Status_ServiceNotRunning" xml:space="preserve"><value>Service not running</value></data>
-  <data name="Status_ServiceNotRunning_Detail" xml:space="preserve"><value>The service is installed but stopped. Select Start service, or start OpenNetLimit in services.msc.</value></data>
+  <data name="Status_ServiceNotRunning_Detail" xml:space="preserve"><value>The Windows service is not responding. Select Start monitoring to start it.</value></data>
   <data name="StatusBar_ActiveRules" xml:space="preserve"><value>Active rules: {0}</value></data>
   <data name="StatusBar_Automation" xml:space="preserve"><value>Status bar</value></data>
   <data name="StatusBar_RecentAlerts" xml:space="preserve"><value>Recent alerts: {0}</value></data>
@@ -116,22 +115,34 @@
   <data name="Diagnose_CantShow" xml:space="preserve"><value>Couldn't open its folder: {0}</value></data>
   <data name="TrafficSummary_Automation" xml:space="preserve"><value>Traffic summary</value></data>
   <data name="Tab_Realtime" xml:space="preserve"><value>Real-time</value></data>
-  <data name="Tab_History" xml:space="preserve"><value>History</value></data>
+  <data name="Tab_History" xml:space="preserve"><value>Data usage</value></data>
   <data name="History_Automation" xml:space="preserve"><value>Historical bandwidth chart</value></data>
   <data name="History_AllProcesses" xml:space="preserve"><value>All apps</value></data>
   <data name="History_Received" xml:space="preserve"><value>Received</value></data>
   <data name="History_Sent" xml:space="preserve"><value>Sent</value></data>
   <data name="History_Refresh" xml:space="preserve"><value>Refresh</value></data>
   <data name="History_Export" xml:space="preserve"><value>Export</value></data>
-  <data name="History_ExportHint" xml:space="preserve"><value>Save what the chart shows as a CSV file, with times in this PC's time zone</value></data>
+  <data name="History_ExportHint" xml:space="preserve"><value>Save the session rankings or chart data as CSV. Chart times use this PC's time zone.</value></data>
   <data name="History_ExportTitle" xml:space="preserve"><value>Export history</value></data>
   <data name="History_CsvFilter" xml:space="preserve"><value>CSV files (*.csv)|*.csv|All files (*.*)|*.*</value></data>
   <data name="History_Exported" xml:space="preserve"><value>Saved {0} rows to {1}.</value></data>
   <data name="History_ExportedOne" xml:space="preserve"><value>Saved 1 row to {0}.</value></data>
   <data name="History_ExportFailed" xml:space="preserve"><value>Couldn't save the file: {0}</value></data>
   <data name="Tray_Exit" xml:space="preserve"><value>Exit</value></data>
-  <data name="Tray_Pause" xml:space="preserve"><value>Pause for games</value></data>
-  <data name="Tray_Resume" xml:space="preserve"><value>Resume</value></data>
+  <data name="Monitoring_Menu" xml:space="preserve"><value>Monitoring and service options</value></data>
+  <data name="Monitoring_Start" xml:space="preserve"><value>Start monitoring</value></data>
+  <data name="Monitoring_Stop" xml:space="preserve"><value>Stop monitoring</value></data>
+  <data name="Monitoring_Uninstall" xml:space="preserve"><value>Uninstall service</value></data>
+  <data name="Monitoring_ExitUi" xml:space="preserve"><value>Exit app, keep service running</value></data>
+  <data name="Monitoring_ExitAll" xml:space="preserve"><value>Exit all (stop monitoring and service)</value></data>
+  <data name="Monitoring_InstallTitle" xml:space="preserve"><value>Install the Windows service?</value></data>
+  <data name="Monitoring_InstallBody" xml:space="preserve"><value>The service replaces portable monitoring, starts with Windows and keeps running after you exit the app. Clear “Monitor only” to load the WinDivert driver for limits and blocking.</value></data>
+  <data name="Monitoring_UninstallTitle" xml:space="preserve"><value>Uninstall the Windows service?</value></data>
+  <data name="Monitoring_UninstallBody" xml:space="preserve"><value>Monitoring will stop. History and rules stay on this PC. Start monitoring again to use portable mode.</value></data>
+  <data name="Monitoring_EnableTitle" xml:space="preserve"><value>Enable automatic service startup?</value></data>
+  <data name="Monitoring_EnableBody" xml:space="preserve"><value>The service is disabled or set to start manually. Starting monitoring will start the service now and set it to start automatically with Windows.</value></data>
+  <data name="Tray_Pause" xml:space="preserve"><value>Pause limits for games</value></data>
+  <data name="Tray_Resume" xml:space="preserve"><value>Resume limits</value></data>
   <data name="Tray_Show" xml:space="preserve"><value>Show</value></data>
   <data name="Tray_StayPaused" xml:space="preserve"><value>Stay paused after restart</value></data>
   <data name="Tray_TooltipPaused" xml:space="preserve"><value>OpenNetLimit (paused)</value></data>
@@ -139,7 +150,7 @@
   <data name="Tray_TooltipOneLimit" xml:space="preserve"><value>OpenNetLimit: down {0}, up {1}, 1 limit active</value></data>
   <data name="Tray_TooltipNoLimits" xml:space="preserve"><value>OpenNetLimit: down {0}, up {1}, no limits active</value></data>
   <data name="Tray_TooltipStopped" xml:space="preserve"><value>OpenNetLimit (engine stopped)</value></data>
-  <data name="Tray_TooltipNotConnected" xml:space="preserve"><value>OpenNetLimit (not connected to the service)</value></data>
+  <data name="Tray_TooltipNotConnected" xml:space="preserve"><value>OpenNetLimit (monitoring engine disconnected)</value></data>
   <data name="Tray_EngineStopped_Title" xml:space="preserve"><value>OpenNetLimit stopped limiting</value></data>
   <data name="Tray_QuotaUsedUp_Title" xml:space="preserve"><value>Data cap used up</value></data>
   <data name="Tray_QuotaBlocked_Body" xml:space="preserve"><value>{0} used up its data cap, so it's cut off until the cap resets.</value></data>
@@ -169,10 +180,11 @@
   <data name="AppLimit_RemovedMany" xml:space="preserve"><value>Removed the limits on {0}.</value></data>
   <data name="AppLimit_NothingToRemove" xml:space="preserve"><value>{0} has no limit to remove.</value></data>
   <data name="AppLimit_RemovedSome" xml:space="preserve"><value>Removed the limit on {0}, but not on {1}. {2}</value></data>
-  <data name="History_Title" xml:space="preserve"><value>Bandwidth history</value></data>
-  <data name="History_Subtitle" xml:space="preserve"><value>How much each app received and sent.</value></data>
+  <data name="History_Title" xml:space="preserve"><value>Total usage by app</value></data>
+  <data name="History_Subtitle" xml:space="preserve"><value>For periods with a chart, select an app to see its traffic over time.</value></data>
+  <data name="History_Now" xml:space="preserve"><value>Now</value></data>
   <data name="Setup_StepWelcome" xml:space="preserve"><value>Welcome</value></data>
-  <data name="Setup_StepRequirements" xml:space="preserve"><value>Requirements</value></data>
+  <data name="Setup_StepRequirements" xml:space="preserve"><value>Run mode</value></data>
   <data name="Setup_StepReady" xml:space="preserve"><value>Ready</value></data>
   <data name="Setup_LogoAutomation" xml:space="preserve"><value>OpenNetLimit logo</value></data>
   <data name="Setup_PagesAutomation" xml:space="preserve"><value>Setup steps</value></data>
@@ -380,8 +392,8 @@
   <data name="Ask_AdminRequired" xml:space="preserve"><value>Run OpenNetLimit as administrator to answer.</value></data>
   <data name="Ask_Later" xml:space="preserve"><value>Later</value></data>
   <data name="Ask_LaterHint" xml:space="preserve"><value>Closes this for now. The app keeps waiting, and the Applications card shows how many are waiting.</value></data>
-  <data name="Action_Pause" xml:space="preserve"><value>Pause</value></data>
-  <data name="Action_Resume" xml:space="preserve"><value>Resume</value></data>
+  <data name="Action_Pause" xml:space="preserve"><value>Pause limits</value></data>
+  <data name="Action_Resume" xml:space="preserve"><value>Resume limits</value></data>
   <data name="Pause_PauseHint" xml:space="preserve"><value>Pause traffic control and unload the WinDivert driver (for example while playing games with anti-cheat).</value></data>
   <data name="Pause_ResumeHint" xml:space="preserve"><value>Resume traffic control and reapply active rules.</value></data>
   <data name="Action_RestartAsAdmin" xml:space="preserve"><value>Restart as administrator</value></data>
@@ -421,6 +433,22 @@
   <data name="History_TopAppsTitle" xml:space="preserve"><value>Top apps</value></data>
   <data name="History_TopAppsAutomation" xml:space="preserve"><value>Apps with the most traffic</value></data>
   <data name="History_TopAppsEmpty" xml:space="preserve"><value>No apps recorded for this period yet.</value></data>
+  <data name="History_WaitingForTraffic" xml:space="preserve"><value>No traffic yet. Open a website or start a download. Usage is saved about every 10 seconds.</value></data>
+  <data name="History_AppUsage" xml:space="preserve"><value>App usage</value></data>
+  <data name="History_External" xml:space="preserve"><value>Internet only</value></data>
+  <data name="History_AppUsageHint" xml:space="preserve"><value>Sum including LAN. Both app and proxy count forwarded traffic.</value></data>
+  <data name="History_ExternalHint" xml:space="preserve"><value>Excludes LAN, local proxy links, duplicates and unclassified traffic.</value></data>
+  <data name="History_ProxyBadge" xml:space="preserve"><value>Proxy</value></data>
+  <data name="History_ForwardedBadge" xml:space="preserve"><value>Via proxy</value></data>
+  <data name="History_ProxyHint" xml:space="preserve"><value>Local proxy. Internet traffic forwarded by this process counts here, not again on the link between the app and the proxy.</value></data>
+  <data name="History_ForwardedHint" xml:space="preserve"><value>Via a local proxy: {0} downloaded, {1} uploaded. Only app usage includes this link. The proxy accounts for the internet connection.</value></data>
+  <data name="History_ExternalUnknown" xml:space="preserve"><value>Internet usage is unknown for this period.</value></data>
+  <data name="History_ExternalTotal" xml:space="preserve"><value>Internet only: {0}</value></data>
+  <data name="History_AppBreakdown" xml:space="preserve"><value>Internet: {0} · LAN: {1} · Local proxy: {2} · Repeated: {3}</value></data>
+  <data name="History_WithUnknown" xml:space="preserve"><value>{0} · Unclassified: {1}</value></data>
+  <data name="History_SpanSession" xml:space="preserve"><value>This session</value></data>
+  <data name="History_SessionHint" xml:space="preserve"><value>Totals since the traffic engine started. Restarting the app or clearing saved history doesn’t reset them. Restarting the engine does.</value></data>
+  <data name="History_SessionEmpty" xml:space="preserve"><value>No traffic since the engine started.</value></data>
   <data name="History_ColumnTotal" xml:space="preserve"><value>Total</value></data>
   <data name="History_ColumnShare" xml:space="preserve"><value>Share</value></data>
   <data name="ProcessGrid_EmptyFiltered" xml:space="preserve"><value>No apps match. Try another search, or turn off Active only.</value></data>
@@ -428,6 +456,12 @@
   <data name="Tab_ConnectionLog" xml:space="preserve"><value>Connection log</value></data>
   <data name="ConnLog_Title" xml:space="preserve"><value>Connection log</value></data>
   <data name="ConnLog_Subtitle" xml:space="preserve"><value>Recent connections, newest first.</value></data>
+  <data name="ConnLog_EtwSubtitle" xml:space="preserve"><value>ETW traffic · Last 200 observations, this service session only.</value></data>
+  <data name="ConnLog_EtwSearch" xml:space="preserve"><value>Filter by app, IP or port…</value></data>
+  <data name="ConnLog_ActionObserved" xml:space="preserve"><value>Observed</value></data>
+  <data name="ConnLog_ColumnLocal" xml:space="preserve"><value>Local</value></data>
+  <data name="ConnLog_EtwEmpty" xml:space="preserve"><value>No new TCP or UDP traffic to show. Only traffic observed by ETW during this service session appears here.</value></data>
+  <data name="ConnLog_EtwNoMatch" xml:space="preserve"><value>No ETW observations match your search. Try another app, IP address or port.</value></data>
   <data name="ConnLog_Automation" xml:space="preserve"><value>Connection log table</value></data>
   <data name="ConnLog_SearchPlaceholder" xml:space="preserve"><value>Filter by app, host or rule…</value></data>
   <data name="ConnLog_SearchAutomation" xml:space="preserve"><value>Filter connection log</value></data>
@@ -535,7 +569,7 @@
   <data name="SetLimit_UploadAutomationBits" xml:space="preserve"><value>Upload limit in Kbps</value></data>
   <data name="RuleEditor_NeedThrottleBits" xml:space="preserve"><value>Enter the speed to slow it to, above 0: a whole number of Kbps, like 1500, or a speed like 2.5 MB/s.</value></data>
   <data name="AlertEditor_NeedThresholdBits" xml:space="preserve"><value>Enter a speed above 0: a whole number of Kbps, like 1500, or a speed like 2.5 MB/s.</value></data>
-  <data name="Empty_NotConnected" xml:space="preserve"><value>Not connected to the OpenNetLimit service, so there's nothing to show yet. This fills in as soon as it's back.</value></data>
+  <data name="Empty_NotConnected" xml:space="preserve"><value>Waiting for the monitoring engine. Data appears automatically when it connects.</value></data>
   <data name="Edit_NotConnected" xml:space="preserve"><value>Nothing can be changed until the OpenNetLimit service is connected.</value></data>
   <data name="Metric_Waiting" xml:space="preserve"><value>Waiting for the service</value></data>
   <data name="PcLimit_Unknown" xml:space="preserve"><value>Unknown</value></data>
@@ -614,12 +648,11 @@
   <data name="History_Restored" xml:space="preserve"><value>Traffic history is kept as long as before. Nothing was removed.</value></data>
   <data name="History_RestoredLate" xml:space="preserve"><value>Traffic history is kept as long as before, but the cleanup at {0} had already removed the older part.</value></data>
   <data name="Action_StartService" xml:space="preserve"><value>Start service</value></data>
-  <data name="Action_StartServiceHint" xml:space="preserve"><value>Starts the OpenNetLimit service. Windows asks for administrator rights first.</value></data>
   <data name="ServiceStart_Working" xml:space="preserve"><value>Starting the service…</value></data>
   <data name="ServiceStart_Done" xml:space="preserve"><value>The service is running.</value></data>
   <data name="ServiceStart_Failed" xml:space="preserve"><value>The service didn't start. Windows says: {0}</value></data>
-  <data name="ServiceStart_Stopped" xml:space="preserve"><value>The service started and stopped again without saying why. Look in C:\ProgramData\OpenNetLimit\last-error.txt.</value></data>
-  <data name="ServiceStart_NoAnswer" xml:space="preserve"><value>The service started but hasn't answered yet. If that doesn't change, look in C:\ProgramData\OpenNetLimit\last-error.txt.</value></data>
+  <data name="ServiceStart_Stopped" xml:space="preserve"><value>The service stopped after startup. See last-error.txt in the engine data folder.</value></data>
+  <data name="ServiceStart_NoAnswer" xml:space="preserve"><value>The service is not responding. Check last-error.txt in the engine data folder.</value></data>
   <data name="Menu_LeaveOutOfPcLimit" xml:space="preserve"><value>Leave out of the whole-PC limit</value></data>
   <data name="RuleEditor_SkipPcLimitHint" xml:space="preserve"><value>The whole-PC limit never slows this traffic, and other apps split the limit without it. A speed set here still holds, and the traffic still counts toward data caps.</value></data>
   <data name="Rules_SkipPcLimitNote" xml:space="preserve"><value>left out of the whole-PC limit</value></data>
@@ -792,17 +825,17 @@
   <data name="Settings_Language" xml:space="preserve"><value>Language</value></data>
   <data name="Settings_SectionsAutomation" xml:space="preserve"><value>Settings sections</value></data>
   <data name="Setup_CheckAdminYes" xml:space="preserve"><value>This window has them.</value></data>
-  <data name="Setup_CheckAdminNo" xml:space="preserve"><value>Not in this window, so changing limits will ask you to restart as administrator.</value></data>
+  <data name="Setup_CheckAdminNo" xml:space="preserve"><value>Portable mode asks for permission on launch.</value></data>
   <data name="Setup_CheckServiceRunning" xml:space="preserve"><value>Installed and running.</value></data>
   <data name="Setup_CheckServiceStopped" xml:space="preserve"><value>Installed, but stopped.</value></data>
-  <data name="Setup_CheckServiceMissing" xml:space="preserve"><value>Not installed yet.</value></data>
+  <data name="Setup_CheckServiceMissing" xml:space="preserve"><value>Portable by default. Continue without installing.</value></data>
   <data name="Setup_CheckServiceUnknown" xml:space="preserve"><value>Windows didn't say whether it's installed.</value></data>
   <data name="Setup_CheckWorking" xml:space="preserve"><value>Working on it…</value></data>
   <data name="Setup_FixFailed" xml:space="preserve"><value>That didn't work ({0}). Run Install-Service.ps1 from an administrator PowerShell to see why.</value></data>
   <data name="Setup_InstallService" xml:space="preserve"><value>Install service</value></data>
   <data name="Setup_NeedAdmin" xml:space="preserve"><value>Administrator rights</value></data>
-  <data name="Setup_NeedService" xml:space="preserve"><value>The OpenNetLimit service</value></data>
-  <data name="Setup_CheckServiceMissingSetup" xml:space="preserve"><value>Not installed. Running the OpenNetLimit setup again puts it back.</value></data>
+  <data name="Setup_NeedService" xml:space="preserve"><value>Windows service (optional)</value></data>
+  <data name="Setup_CheckServiceMissingSetup" xml:space="preserve"><value>Extract the full ZIP to use portable mode.</value></data>
   <data name="Pause_For15Minutes" xml:space="preserve"><value>For 15 minutes</value></data>
   <data name="Pause_ForOneHour" xml:space="preserve"><value>For 1 hour</value></data>
   <data name="Pause_UntilResumed" xml:space="preserve"><value>Until I resume</value></data>
@@ -810,8 +843,8 @@
   <data name="RuleEditor_QuotaUnitAutomation" xml:space="preserve"><value>Data cap unit</value></data>
   <data name="RuleEditor_QuotaUnitHint" xml:space="preserve"><value>MB and GB count in thousands, as phone plans bill: 10 GB is 10,000,000,000 bytes. MiB and GiB count in 1,024s, as Windows shows file sizes.</value></data>
   <data name="Setup_RestoreTooBig" xml:space="preserve"><value>{0} is larger than the {1} the service can restore, so nothing was changed.</value></data>
-  <data name="Status_ServiceNotRunning_Manual" xml:space="preserve"><value>The service is stopped and set to start only by hand, so it won't start with Windows either. Select Start service to set it to start with Windows again and start it now.</value></data>
-  <data name="Status_ServiceNotRunning_Disabled" xml:space="preserve"><value>The service is stopped and turned off in Windows, so it won't start with Windows either. Select Start service to set it to start with Windows again and start it now.</value></data>
+  <data name="Status_ServiceNotRunning_Manual" xml:space="preserve"><value>The service is set to manual. Start monitoring can restore automatic startup and start it.</value></data>
+  <data name="Status_ServiceNotRunning_Disabled" xml:space="preserve"><value>The service is disabled. Start monitoring can enable automatic startup and start it.</value></data>
   <data name="StartType_Warning_Manual" xml:space="preserve"><value>The service is running but set to start only by hand, so it won't start with Windows and limits stop after a restart.</value></data>
   <data name="StartType_Warning_Disabled" xml:space="preserve"><value>The service is running but turned off in Windows, so it won't start with Windows and limits stop after a restart.</value></data>
   <data name="StartType_Fix" xml:space="preserve"><value>Start with Windows</value></data>
@@ -824,8 +857,13 @@
   <data name="Alerts_Sustained" xml:space="preserve"><value>{0} for {1} s</value></data>
   <data name="Alert_SustainedNotice" xml:space="preserve"><value>{0}: {1} {2}; above threshold for {3} s.</value></data>
   <data name="Mode_MonitorOnly" xml:space="preserve"><value>Monitor only</value></data>
-  <data name="Mode_MonitorHint" xml:space="preserve"><value>ETW monitoring only. Start the service without --monitor-only to enable limits.</value></data>
+  <data name="Mode_MonitorHint" xml:space="preserve"><value>Monitoring only. Change portable mode in Settings and restart, or remove --monitor-only from the installed service.</value></data>
   <data name="History_CustomRange" xml:space="preserve"><value>Dates (UTC, inclusive)</value></data>
+  <data name="History_From" xml:space="preserve"><value>First day</value></data>
+  <data name="History_To" xml:space="preserve"><value>Last day</value></data>
+  <data name="History_OpenCalendar" xml:space="preserve"><value>Open calendar</value></data>
+  <data name="History_CalendarPrevious" xml:space="preserve"><value>Previous period</value></data>
+  <data name="History_CalendarNext" xml:space="preserve"><value>Next period</value></data>
   <data name="History_StartDate" xml:space="preserve"><value>First day (UTC)</value></data>
   <data name="History_EndDate" xml:space="preserve"><value>Last day (UTC, included)</value></data>
   <data name="History_PeriodHint" xml:space="preserve"><value>24 hours includes the current hour and 23 previous hours, shown in local time. Days and months follow UTC and include today. Both dates in a custom range are included.</value></data>
@@ -842,4 +880,44 @@
   <data name="History_FileUnavailable" xml:space="preserve"><value>Unavailable</value></data>
   <data name="History_LimitPath" xml:space="preserve"><value>Set a limit for {0}</value></data>
   <data name="Setup_MonitorOnly" xml:space="preserve"><value>Monitor only (ETW): no WinDivert, limits or blocking</value></data>
+  <data name="Portable_Connected" xml:space="preserve"><value>Portable</value></data>
+  <data name="Portable_Stopped" xml:space="preserve"><value>The portable engine exited unexpectedly. Check for another running engine, then start monitoring again.</value></data>
+  <data name="Portable_Declined" xml:space="preserve"><value>Monitoring needs administrator access. Select Start monitoring to retry.</value></data>
+  <data name="Portable_SettingsHint" xml:space="preserve"><value>Portable mode: stop and start monitoring to apply changes. To keep monitoring after exit, install the service from the mode menu.</value></data>
+  <data name="Monitor_Portable" xml:space="preserve"><value>Portable mode</value></data>
+  <data name="Monitor_Service" xml:space="preserve"><value>Service mode</value></data>
+  <data name="Monitor_Stopped" xml:space="preserve"><value>Monitoring stopped</value></data>
+  <data name="Monitor_RestartHint" xml:space="preserve"><value>Monitoring and limits are off. Select Start monitoring to resume.</value></data>
+  <data name="Monitor_Cancelled" xml:space="preserve"><value>Administrator approval was cancelled. Check the current monitoring status.</value></data>
+  <data name="Monitor_StopTimeout" xml:space="preserve"><value>Windows has not confirmed that monitoring stopped. Check the engine before exiting.</value></data>
+  <data name="Monitor_ScriptFailed" xml:space="preserve"><value>Could not confirm the service change ({1}). Check {0} in an administrator PowerShell window.</value></data>
+  <data name="Storage_Title" xml:space="preserve"><value>Data location</value></data>
+  <data name="Storage_Choose" xml:space="preserve"><value>Change folder…</value></data>
+  <data name="Storage_Engine" xml:space="preserve"><value>Traffic history, rules and engine logs</value></data>
+  <data name="Storage_Profile" xml:space="preserve"><value>My preferences, crash logs and diagnostics</value></data>
+  <data name="Storage_Hint" xml:space="preserve"><value>Choose a parent folder on a local NTFS drive. The app creates an OpenNetLimit folder and keeps the original files as a backup.</value></data>
+  <data name="Storage_Admin" xml:space="preserve"><value>Restart the app as administrator to change where both portable and service modes store data.</value></data>
+  <data name="Storage_PickParent" xml:space="preserve"><value>Choose the parent folder for OpenNetLimit</value></data>
+  <data name="Storage_Invalid" xml:space="preserve"><value>Cannot create {0}. Choose a local NTFS folder outside the current data folders, without links or an existing OpenNetLimit subfolder.</value></data>
+  <data name="Storage_Pending" xml:space="preserve"><value>New paths. Save to stop monitoring and copy the data. Cancel to keep the current location.</value></data>
+  <data name="Storage_Confirm" xml:space="preserve"><value>Stop monitoring and copy the data? The original files stay in place. Start monitoring again after the switch.</value></data>
+  <data name="Storage_Apply" xml:space="preserve"><value>Stop and copy</value></data>
+  <data name="Storage_Unavailable" xml:space="preserve"><value>Use the full package as administrator and close any other engine.</value></data>
+  <data name="Storage_Failed" xml:space="preserve"><value>Could not switch storage. Original data was kept. {0}</value></data>
+  <data name="Storage_Done" xml:space="preserve"><value>Data copied to {0}. Select Start monitoring to continue.</value></data>
+  <data name="Install_Incomplete" xml:space="preserve"><value>Missing or invalid package file: {0}. Extract the complete ZIP again.</value></data>
+  <data name="Install_NameTaken" xml:space="preserve"><value>Another program already uses the OpenNetLimit service name: {0}. It was not replaced.</value></data>
+  <data name="Install_UnsafeFolder" xml:space="preserve"><value>Other users can change the service files. Extract a trusted ZIP to a protected folder such as Program Files and open the UI there. Details: {0}.</value></data>
+  <data name="ConnLog_Route" xml:space="preserve"><value>Route</value></data>
+  <data name="Route_ProxyClient" xml:space="preserve"><value>Via proxy</value></data>
+  <data name="Route_Forwarder" xml:space="preserve"><value>Proxy relay</value></data>
+  <data name="Route_Local" xml:space="preserve"><value>Local / LAN</value></data>
+  <data name="Route_Direct" xml:space="preserve"><value>Direct</value></data>
+  <data name="Menu_OpenFileLocation" xml:space="preserve"><value>Open file location</value></data>
+  <data name="History_Reset" xml:space="preserve"><value>Clear history…</value></data>
+  <data name="History_ResetHint" xml:space="preserve"><value>Clear saved traffic statistics for all applications and dates.</value></data>
+  <data name="History_ResetTitle" xml:space="preserve"><value>Clear all traffic history?</value></data>
+  <data name="History_ResetBody" xml:space="preserve"><value>Permanently delete hourly and daily usage and peak speeds for all apps and dates. This cannot be undone. Monitoring continues. Session totals, rules, quotas and settings stay unchanged.</value></data>
+  <data name="History_ResetConfirm" xml:space="preserve"><value>Clear all history</value></data>
+  <data name="History_ResetDone" xml:space="preserve"><value>Traffic history cleared. Session totals are unchanged.</value></data>
 </root>

@@ -91,6 +91,27 @@ public sealed class AppRowsTests
     }
 
     [Fact]
+    public void ClientTotalsIncludeProxyPayloadAfterTheNetworkProcessExits()
+    {
+        WpfApp.Run(() =>
+        {
+            using var vm = new MainViewModel();
+            var main = Process(10, "turbo", EdgePath, 1);
+            var network = Process(12, "turbo", EdgePath, 0);
+            network.AddProxyBytes(100_000, upload: false);
+            network.AddProxyBytes(200, upload: true);
+            vm.UpdateProcessList([main, network], poll: 1);
+            var row = Assert.Single(vm.Processes);
+            row.IsExpanded = true;
+            Assert.Equal(ProcessViewModel.FormatTotalBytes(100_000), row.ProcessRows[1].ReceivedDisplay);
+            Assert.Contains(LocalizationManager.Text("Route_ProxyClient"), row.ListName);
+            vm.UpdateProcessList([main], poll: 2);
+            Assert.Equal((101_000L, 200L), (row.TotalBytesReceived, row.TotalBytesSent));
+            Assert.Contains(LocalizationManager.Text("Route_ProxyClient"), row.NameHint);
+        });
+    }
+
+    [Fact]
     public void AnAppsProcesses_ShareARow_ThatStaysTheSameFromPollToPoll()
     {
         WpfApp.Run(() =>

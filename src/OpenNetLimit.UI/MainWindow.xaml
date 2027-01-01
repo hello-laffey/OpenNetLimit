@@ -153,20 +153,46 @@
                             </ContextMenu>
                         </Button.ContextMenu>
                     </Button>
-                    <Border Style="{StaticResource CardBorder}"
-                            CornerRadius="8" Padding="13,7" MaxWidth="260"
-                            AutomationProperties.Name="{loc:Loc ServiceStatus_Automation}">
+                    <Button x:Name="EngineMenuButton" Click="OnOpenEngineMenu"
+                            Padding="12,6" MinWidth="136" MaxWidth="228" HorizontalContentAlignment="Stretch"
+                            ToolTip="{loc:Loc Monitoring_Menu}">
+                        <AutomationProperties.Name>
+                            <MultiBinding StringFormat="{}{0}: {1}, {2}">
+                                <Binding Path="[Monitoring_Menu]" Source="{x:Static loc:LocalizationManager.Instance}"/>
+                                <Binding Path="EngineModeDisplay"/>
+                                <Binding Path="StatusText"/>
+                            </MultiBinding>
+                        </AutomationProperties.Name>
+                        <Button.ContextMenu>
+                            <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                                <MenuItem x:Name="StartMonitoringItem" Header="{loc:Loc Monitoring_Start}"
+                                          Click="OnStartMonitoring" IsEnabled="{Binding CanStartMonitoring}"/>
+                                <MenuItem x:Name="StopMonitoringItem" Header="{loc:Loc Monitoring_Stop}"
+                                          Click="OnStopMonitoring" IsEnabled="{Binding CanStopMonitoring}"/>
+                                <Separator/>
+                                <MenuItem x:Name="InstallServiceItem" Header="{loc:Loc Setup_InstallService}"
+                                          Click="OnInstallService" IsEnabled="{Binding CanInstallService}"/>
+                                <MenuItem x:Name="UninstallServiceItem" Header="{loc:Loc Monitoring_Uninstall}"
+                                          Click="OnUninstallService" IsEnabled="{Binding CanUninstallService}"/>
+                                <Separator/>
+                                <MenuItem x:Name="ExitUiItem" Header="{loc:Loc Monitoring_ExitUi}"
+                                          Click="OnExitUi" IsEnabled="{Binding CanLeaveRunning}"/>
+                                <MenuItem x:Name="ExitAllItem" Header="{loc:Loc Monitoring_ExitAll}"
+                                          Click="OnExitAll" IsEnabled="{Binding CanExitAll}"/>
+                            </ContextMenu>
+                        </Button.ContextMenu>
                         <DockPanel>
-                            <Ellipse DockPanel.Dock="Left" Width="9" Height="9" Margin="0,3,9,0"
-                                     Fill="{Binding StatusColor}" VerticalAlignment="Top"
-                                     IsHitTestVisible="False"/>
+                            <Ellipse DockPanel.Dock="Left" Width="9" Height="9" Margin="0,0,9,0"
+                                     Fill="{Binding StatusColor}" VerticalAlignment="Center"/>
+                            <TextBlock DockPanel.Dock="Right" Text="&#xE70D;" Style="{StaticResource Glyph}"
+                                       FontSize="12" Margin="12,0,0,0"/>
                             <StackPanel>
-                                <TextBlock Text="{loc:Loc Service_Label}" Style="{StaticResource EyebrowText}"/>
-                                <TextBlock Text="{Binding StatusText}" FontWeight="SemiBold" TextWrapping="Wrap"
-                                           loc:Announce.Text="{Binding StatusText}"/>
+                                <TextBlock Text="{Binding EngineModeDisplay}" Style="{StaticResource EyebrowText}" TextWrapping="Wrap"/>
+                                <TextBlock Text="{Binding StatusText}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                           loc:TrimmedText.ShowInFullOnHover="True" loc:Announce.Text="{Binding StatusText}"/>
                             </StackPanel>
                         </DockPanel>
-                    </Border>
+                    </Button>
                 </StackPanel>
             </Grid>
         </Border>
@@ -178,12 +204,10 @@
             <DockPanel>
                 <TextBlock DockPanel.Dock="Left" Text="{Binding StatusGlyph}" Style="{StaticResource Glyph}"
                            Foreground="{Binding StatusColor}" Margin="0,0,12,0"/>
-                <Button DockPanel.Dock="Right" x:Name="StartServiceButton" Content="{loc:Loc Action_StartService}"
-                        Style="{StaticResource CompactButton}" Margin="12,0,0,0" Height="26" MinHeight="26" Padding="10,2"
-                        VerticalAlignment="Center" Click="OnStartService"
-                        IsEnabled="{Binding CanStartService}"
-                        Visibility="{Binding OffersServiceStart, Converter={StaticResource BoolToVisibility}}"
-                        ToolTip="{loc:Loc Action_StartServiceHint}"/>
+                <Button DockPanel.Dock="Right" x:Name="StartMonitoringButton" Content="{loc:Loc Monitoring_Start}"
+                        Style="{StaticResource CompactButton}" Margin="12,0,0,0"
+                        VerticalAlignment="Center" Click="OnStartMonitoring"
+                        Visibility="{Binding CanStartMonitoring, Converter={StaticResource BoolToVisibility}}"/>
                 <TextBlock Text="{Binding StatusDetail}" TextWrapping="Wrap" VerticalAlignment="Center"
                            loc:Announce.Text="{Binding StatusDetail}"/>
             </DockPanel>
@@ -291,7 +315,7 @@
         </Grid>
 
         <TabControl Grid.Row="2" x:Name="MainTabs" Margin="24,14,24,12"
-                    SelectionChanged="OnTabChanged">
+                    SelectedIndex="0" SelectionChanged="OnTabChanged">
             <TabControl.Template>
                 <ControlTemplate TargetType="TabControl">
                     <Grid KeyboardNavigation.TabNavigation="Local">
@@ -307,7 +331,303 @@
                     </Grid>
                 </ControlTemplate>
             </TabControl.Template>
-            <TabItem Header="{loc:Loc Tab_Realtime}">
+            <TabItem Header="{loc:Loc Tab_History}" x:Name="HistoryTab">
+                <Grid x:Name="HistoryPage" Margin="0,8,0,0" DataContext="{Binding HistoryViewModel}"
+                      IsVisibleChanged="OnHistoryVisibilityChanged">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <Border Grid.Row="0" Style="{StaticResource CardBorder}" Padding="16,12" Margin="0,0,0,12">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <StackPanel x:Name="HistoryHeading" VerticalAlignment="Center" Margin="0,0,12,0">
+                                <WrapPanel AutomationProperties.Name="{loc:Loc History_Title}">
+                                    <RadioButton Content="{loc:Loc History_AppUsage}" IsChecked="{Binding IsAppUsage}" GroupName="HistoryMetric"
+                                                 ToolTip="{loc:Loc History_AppUsageHint}" Margin="0,0,14,0"/>
+                                    <RadioButton Content="{loc:Loc History_External}" IsChecked="{Binding IsExternal}" GroupName="HistoryMetric"
+                                                 ToolTip="{loc:Loc History_ExternalHint}" Margin="0,0,16,0"/>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
+                                                Visibility="{Binding HasTopApplications, Converter={StaticResource BoolToVisibility}}">
+                                        <TextBlock Text="{loc:Loc History_ColumnTotal}" Style="{StaticResource SectionSubtitle}"
+                                                   VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                        <TextBlock Text="{Binding AllAppsTotal}" Style="{StaticResource SectionTitle}" Foreground="{DynamicResource AccentBrush}"/>
+                                    </StackPanel>
+                                </WrapPanel>
+                                <TextBlock Text="{Binding MetricHint}" Style="{StaticResource SectionSubtitle}"
+                                           TextTrimming="CharacterEllipsis" loc:TrimmedText.ShowInFullOnHover="True"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Margin="0,0,12,0" VerticalAlignment="Center"
+                                            DataContext="{Binding DataContext, RelativeSource={RelativeSource AncestorType=Window}}">
+                                    <TextBlock Text="{loc:Loc History_Now}" Style="{StaticResource SectionSubtitle}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding DownloadCardText, StringFormat='↓ {0}'}" Foreground="{DynamicResource DownloadBrush}"
+                                               Margin="12,0" ToolTip="{Binding DownloadHint}" AutomationProperties.Name="{Binding DownloadSpeedName}"/>
+                                    <TextBlock Text="{Binding UploadCardText, StringFormat='↑ {0}'}" Foreground="{DynamicResource UploadBrush}"
+                                               ToolTip="{Binding UploadHint}" AutomationProperties.Name="{Binding UploadSpeedName}"/>
+                                </StackPanel>
+                                <Button Content="{loc:Loc History_Refresh}" Click="OnHistoryRefresh" Style="{StaticResource CompactButton}" MinWidth="64"/>
+                                <Button Content="{loc:Loc History_Export}" Click="OnHistoryExport" Style="{StaticResource CompactButton}" MinWidth="64" Margin="8,0,0,0"
+                                        IsEnabled="{Binding CanExport}" ToolTip="{loc:Loc History_ExportHint}"
+                                        ToolTipService.ShowOnDisabled="True"/>
+                                <Button x:Name="ResetHistoryButton" Content="{loc:Loc History_Reset}" Click="OnResetHistory"
+                                        Style="{StaticResource CompactButton}"
+                                        DataContext="{Binding DataContext, RelativeSource={RelativeSource AncestorType=Window}}"
+                                        Margin="8,0,0,0" IsEnabled="{Binding CanResetHistory}"
+                                        ToolTip="{Binding ResetHistoryHint}" ToolTipService.ShowOnDisabled="True"/>
+                            </StackPanel>
+                            <WrapPanel x:Name="HistoryChoices" Grid.Row="1" Grid.ColumnSpan="2" Margin="0,6,0,0"
+                                       ToolTip="{loc:Loc History_PeriodHint}" AutomationProperties.HelpText="{loc:Loc History_PeriodHint}">
+                                <RadioButton Content="{loc:Loc History_SpanSession}" IsChecked="{Binding IsSession}"
+                                             ToolTip="{loc:Loc History_SessionHint}" Margin="0,0,12,0" GroupName="HistorySpan"/>
+                                <RadioButton Content="{loc:Loc History_Span24h}" IsChecked="{Binding Is24Hours}"
+                                             Margin="0,0,12,0" GroupName="HistorySpan"/>
+                                <RadioButton Content="{loc:Loc History_Span7d}" IsChecked="{Binding Is7Days}"
+                                             Margin="0,0,12,0" GroupName="HistorySpan"/>
+                                <RadioButton Content="{loc:Loc History_Span30d}" IsChecked="{Binding Is30Days}"
+                                             Margin="0,0,12,0" GroupName="HistorySpan"/>
+                                <RadioButton Content="{loc:Loc History_Span90d}" IsChecked="{Binding Is90Days}"
+                                             Margin="0,0,12,0" GroupName="HistorySpan"/>
+                                <RadioButton x:Name="History12MonthsRadio" Content="{loc:Loc History_Span12m}" IsChecked="{Binding Is12Months}"
+                                             Margin="0,0,12,0" GroupName="HistorySpan"
+                                             IsEnabled="{Binding CanShow12Months}" ToolTip="{Binding TwelveMonthsHint}"
+                                             ToolTipService.ShowOnDisabled="True"/>
+                                <StackPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="HistoryCustomRadio" Content="{loc:Loc History_CustomRange}" IsChecked="{Binding IsCustom}"
+                                                 GroupName="HistorySpan" Margin="0,0,10,0"/>
+                                    <DatePicker x:Name="HistoryStartDate" Style="{StaticResource RangeDate}"
+                                                Language="{Binding DateLanguage}" SelectedDate="{Binding RangeStart, Mode=TwoWay}"
+                                                Tag="{loc:Loc History_From}" AutomationProperties.Name="{loc:Loc History_StartDate}"
+                                                ToolTip="{loc:Loc History_StartDate}"/>
+                                    <TextBlock Text="–" Style="{StaticResource InlineText}" Margin="6,0"/>
+                                    <DatePicker x:Name="HistoryEndDate" Style="{StaticResource RangeDate}"
+                                                Language="{Binding DateLanguage}" SelectedDate="{Binding RangeEnd, Mode=TwoWay}"
+                                                Tag="{loc:Loc History_To}" AutomationProperties.Name="{loc:Loc History_EndDate}"
+                                                ToolTip="{loc:Loc History_EndDate}"/>
+                                </StackPanel>
+                            </WrapPanel>
+                            <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Text="{loc:Loc History_SessionHint}"
+                                       Style="{StaticResource SectionSubtitle}" TextWrapping="Wrap" Margin="0,6,0,0"
+                                       Visibility="{Binding IsSession, Converter={StaticResource BoolToVisibility}}"/>
+                        </Grid>
+                    </Border>
+
+                    <Grid Grid.Row="1">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="2.5*" MinHeight="108"/>
+                            <RowDefinition>
+                                <RowDefinition.Style>
+                                    <Style TargetType="RowDefinition">
+                                        <Setter Property="Height" Value="8"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsSession}" Value="True">
+                                                <Setter Property="Height" Value="0"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </RowDefinition.Style>
+                            </RowDefinition>
+                            <RowDefinition MaxHeight="164">
+                                <RowDefinition.Style>
+                                    <Style TargetType="RowDefinition">
+                                        <Setter Property="MinHeight" Value="96"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsSession}" Value="True">
+                                                <Setter Property="MinHeight" Value="0"/>
+                                                <Setter Property="Height" Value="0"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </RowDefinition.Style>
+                            </RowDefinition>
+                        </Grid.RowDefinitions>
+
+                        <Border Grid.Row="0" Style="{StaticResource CardBorder}" Padding="0">
+                            <Grid>
+                                <DataGrid x:Name="TopAppsGrid" ItemsSource="{Binding TopApplicationsView}"
+                                          SelectedItem="{Binding SelectedApplication, Mode=TwoWay}" IsSynchronizedWithCurrentItem="False"
+                                          loc:DataGridRightClick.SelectRowOnRightClick="True" ContextMenuOpening="OnApplicationMenuOpening"
+                                          Style="{StaticResource DataGridStyle}" RowHeight="NaN" MinRowHeight="46" ColumnHeaderHeight="32"
+                                          CanUserSortColumns="True" Sorting="OnHistorySorting" LoadingRow="OnHistoryLoadingRow"
+                                          FrozenColumnCount="1" EnableRowVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                                          HorizontalScrollBarVisibility="Auto" loc:RoundedClip.Radius="9"
+                                          AutomationProperties.Name="{loc:Loc History_TopAppsAutomation}" AutomationProperties.HelpText="{loc:Loc History_Subtitle}">
+                                    <DataGrid.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem x:Name="HistoryFileLocation" Header="{loc:Loc Menu_OpenFileLocation}"
+                                                      Click="OnOpenFileLocation" ToolTipService.ShowOnDisabled="True"/>
+                                        </ContextMenu>
+                                    </DataGrid.ContextMenu>
+                                    <DataGrid.Columns>
+                                        <DataGridTemplateColumn Header="{loc:Loc Column_Process}" SortMemberPath="ProcessName" Width="2.4*" MinWidth="185"
+                                                                ClipboardContentBinding="{Binding Target.Label}">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <DockPanel ToolTip="{Binding Target.Label}" AutomationProperties.Name="{Binding Target.Label}">
+                                                        <Grid Width="22" Height="22" Margin="0,0,9,0">
+                                                            <Image Source="{Binding AppIcon}" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                            <Path Data="M2,3.5 H20 V18.5 H2 Z M2,7 H20" StrokeThickness="1"
+                                                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridCell}}">
+                                                                <Path.Style>
+                                                                    <Style TargetType="Path">
+                                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding AppIcon}" Value="{x:Null}">
+                                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </Path.Style>
+                                                            </Path>
+                                                        </Grid>
+                                                        <StackPanel>
+                                                            <DockPanel>
+                                                                <Border DockPanel.Dock="Right" CornerRadius="4" BorderThickness="1" Padding="4,0" Margin="4,0,0,0"
+                                                                        BorderBrush="{DynamicResource AccentBrush}" VerticalAlignment="Center"
+                                                                        Visibility="{Binding HasProxyBadge, Converter={StaticResource BoolToVisibility}}"
+                                                                        ToolTip="{Binding ProxyHint}" AutomationProperties.HelpText="{Binding ProxyHint}">
+                                                                    <TextBlock Text="{Binding ProxyBadge}" Style="{StaticResource CellText}" FontSize="11"/>
+                                                                </Border>
+                                                                <TextBlock Style="{StaticResource CellText}">
+                                                                    <Run Text="{Binding Target.FileName, Mode=OneWay}" FontWeight="SemiBold"/>
+                                                                    <Run Text="{Binding Description, Mode=OneWay}" FontSize="11"/>
+                                                                </TextBlock>
+                                                            </DockPanel>
+                                                            <TextBlock Text="{Binding Target.PathLabel}" Style="{StaticResource CellText}" FontSize="11"/>
+                                                        </StackPanel>
+                                                    </DockPanel>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                        <DataGridTextColumn Header="{loc:Loc History_ColumnTotal}" Binding="{Binding TotalDisplay}" SortMemberPath="TotalBytes"
+                                                            Width="1.15*" MinWidth="98" HeaderStyle="{StaticResource GridHeaderNumber}">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource CellNumber}">
+                                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                                </Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn Header="{loc:Loc Metric_Download}" Binding="{Binding DownloadedDisplay}" SortMemberPath="BytesReceived"
+                                                            Width="*" MinWidth="92" HeaderStyle="{StaticResource GridHeaderNumber}" ElementStyle="{StaticResource CellNumber}"/>
+                                        <DataGridTextColumn Header="{loc:Loc Metric_Upload}" Binding="{Binding UploadedDisplay}" SortMemberPath="BytesSent"
+                                                            Width="*" MinWidth="92" HeaderStyle="{StaticResource GridHeaderNumber}" ElementStyle="{StaticResource CellNumber}"/>
+                                        <DataGridTemplateColumn Header="{loc:Loc History_ColumnShare}" SortMemberPath="SharePercent" Width="1.1*" MinWidth="85"
+                                                                ClipboardContentBinding="{Binding ShareDisplay}" HeaderStyle="{StaticResource GridHeaderNumber}">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <DockPanel>
+                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding ShareDisplay}" Style="{StaticResource CellNumber}" MinWidth="48"/>
+                                                        <ProgressBar Style="{StaticResource ShareBar}" Value="{Binding SharePercent, Mode=OneWay}" Maximum="100"
+                                                                     Margin="0,0,4,0" AutomationProperties.Name="{Binding ShareDisplay}"/>
+                                                    </DockPanel>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                        <DataGridTemplateColumn Header="{loc:Loc History_ProgramInfo}" Width="1.6*" MinWidth="135"
+                                                                CanUserSort="False" ClipboardContentBinding="{Binding Vendor}">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <StackPanel ToolTip="{loc:Loc History_SignatureHint}">
+                                                        <TextBlock Text="{Binding Vendor}" Style="{StaticResource CellText}"/>
+                                                        <TextBlock Text="{Binding Signature}" Style="{StaticResource CellText}" FontSize="11"/>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                        <DataGridTextColumn Header="{loc:Loc Column_State}" Binding="{Binding FileStatus}" Width="1.1*" MinWidth="96"
+                                                            CanUserSort="False" ElementStyle="{StaticResource CellText}"/>
+                                        <DataGridTemplateColumn Header="{loc:Loc Column_Action}" Width="Auto" MinWidth="80" CanUserSort="False">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <Button Content="{loc:Loc Column_Limit}" Click="OnHistorySetLimit"
+                                                            AutomationProperties.Name="{Binding LimitHint}" ToolTipService.ShowOnDisabled="True">
+                                                        <Button.Style>
+                                                            <Style TargetType="Button" BasedOn="{StaticResource CompactButton}">
+                                                                <Setter Property="IsEnabled" Value="{Binding CanSetLimit}"/>
+                                                                <Setter Property="ToolTip" Value="{Binding LimitHint}"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding DataContext.RulesViewModel.CanEdit, RelativeSource={RelativeSource AncestorType=Window}}" Value="False">
+                                                                        <Setter Property="IsEnabled" Value="False"/>
+                                                                        <Setter Property="ToolTip" Value="{Binding DataContext.RulesViewModel.EditHint, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Button.Style>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                                <TextBlock x:Name="TopAppsEmptyText" Text="{Binding TopEmptyText}" loc:Announce.Text="{Binding TopEmptyText}" Margin="0,32,0,0"
+                                           Style="{StaticResource EmptyListText}"/>
+                                <Label Margin="0,32,0,0" Style="{StaticResource LoadingRows}" AutomationProperties.Name="{loc:Loc Loading_Automation}"
+                                       Visibility="{Binding IsLoadingTop, Converter={StaticResource BoolToVisibility}}"/>
+                            </Grid>
+                        </Border>
+
+                        <Border Grid.Row="2" Style="{StaticResource CardBorder}" Padding="12,5"
+                                Visibility="{Binding HasTimeline, Converter={StaticResource BoolToVisibility}}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+                                <DockPanel Margin="0,0,0,3">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="16,0,0,0" VerticalAlignment="Center">
+                                        <Rectangle Width="10" Height="10" Fill="{DynamicResource DownloadBrush}"/>
+                                        <TextBlock Text="{loc:Loc History_Received}" Style="{StaticResource SectionSubtitle}" Margin="7,0,16,0"/>
+                                        <Rectangle Width="10" Height="10" Fill="{DynamicResource UploadBrush}"/>
+                                        <TextBlock Text="{loc:Loc History_Sent}" Style="{StaticResource SectionSubtitle}" Margin="7,0,0,0"/>
+                                    </StackPanel>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Subtitle}" Style="{StaticResource SectionSubtitle}"
+                                               Visibility="{Binding HasChartData, Converter={StaticResource BoolToVisibility}}"
+                                               Margin="12,0,0,0" MaxWidth="400" VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis" loc:TrimmedText.ShowInFullOnHover="True"/>
+                                    <ComboBox x:Name="HistoryProcessCombo" ItemsSource="{Binding Targets}" SelectedItem="{Binding SelectedTarget}"
+                                              TextSearch.TextPath="Label" ToolTip="{Binding SelectedTarget.Label}"
+                                              MinHeight="26" Padding="8,2" AutomationProperties.Name="{loc:Loc History_ProcessFilterAutomation}">
+                                        <ComboBox.ItemsPanel>
+                                            <ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate>
+                                        </ComboBox.ItemsPanel>
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Label}"/>
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </DockPanel>
+                                <lvc:CartesianChart Grid.Row="1" Visibility="{Binding HasChartData, Converter={StaticResource BoolToVisibility}}"
+                                                    LayoutTransform="{DynamicResource ChartScale}"
+                                                    TooltipTextSize="{DynamicResource ChartTooltipTextSize}"
+                                                    Background="{DynamicResource PanelBackgroundBrush}"
+                                                    Series="{Binding HistorySeries}"
+                                                    YAxes="{Binding HistoryYAxes}"
+                                                    XAxes="{Binding HistoryXAxes}"
+                                                    TooltipBackgroundPaint="{Binding TooltipBackgroundPaint}"
+                                                    TooltipTextPaint="{Binding TooltipTextPaint}"
+                                                    AnimationsSpeed="{x:Static loc:Motion.ChartSpeed}"
+                                                    AutomationProperties.Name="{loc:Loc History_Automation}"/>
+                                <TextBlock Grid.Row="1" Text="{Binding ChartEmptyText}" Style="{StaticResource EmptyListText}" Margin="24,0"
+                                           loc:Announce.Text="{Binding ChartEmptyText}"/>
+                                <Label Grid.Row="1" Style="{StaticResource LoadingRows}" AutomationProperties.Name="{loc:Loc Loading_Automation}"
+                                       Visibility="{Binding IsLoadingChart, Converter={StaticResource BoolToVisibility}}"/>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </Grid>
+            </TabItem>
+
+            <TabItem Header="{loc:Loc Tab_Realtime}" x:Name="RealtimeTab">
                 <Grid Margin="0,12,0,0" SizeChanged="OnRealtimeSizeChanged">
                     <!-- On a tab too short for the chart and five apps, the chart steps aside (OnRealtimeSizeChanged).
                          The first row's height is WindowFit.StatCardsHeight. -->
@@ -536,7 +856,7 @@
 
                             <DataGrid Grid.Row="1" x:Name="ProcessGrid" ItemsSource="{Binding ProcessesView}"
                                       SelectedItem="{Binding SelectedProcess, Mode=TwoWay}"
-                                      loc:DataGridRightClick.SelectRowOnRightClick="True"
+                                      loc:DataGridRightClick.SelectRowOnRightClick="True" ContextMenuOpening="OnApplicationMenuOpening"
                                       Style="{StaticResource DataGridStyle}"
                                       Sorting="OnAppListSorting" Loaded="OnAppListLoaded"
                                       MouseEnter="OnAppListPointerEntered" MouseLeave="OnAppListPointerLeft"
@@ -779,6 +1099,8 @@
                                         <Separator/>
                                         <MenuItem Header="{loc:Loc Menu_PinToTop}" Click="OnPinToTop" IsEnabled="{Binding CanPinApps}"
                                                   IsCheckable="True" IsChecked="{Binding SelectionIsPinned, Mode=OneWay}"/>
+                                        <MenuItem x:Name="LiveFileLocation" Header="{loc:Loc Menu_OpenFileLocation}"
+                                                  Click="OnOpenFileLocation" ToolTipService.ShowOnDisabled="True"/>
                                     </ContextMenu>
                                 </DataGrid.ContextMenu>
                                 <DataGrid.Columns>
@@ -1227,220 +1549,6 @@
                 </Grid>
             </TabItem>
 
-            <TabItem Header="{loc:Loc Tab_History}" x:Name="HistoryTab">
-                <Grid Margin="0,8,0,0" DataContext="{Binding HistoryViewModel}">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
-                    </Grid.RowDefinitions>
-
-                    <Border Grid.Row="0" Style="{StaticResource CardBorder}" Padding="16,12" Margin="0,0,0,12">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                            </Grid.RowDefinitions>
-                            <StackPanel x:Name="HistoryHeading" VerticalAlignment="Center" Margin="0,0,12,0">
-                                <TextBlock Text="{loc:Loc History_Title}" Style="{StaticResource SectionTitle}" TextTrimming="CharacterEllipsis"/>
-                                <TextBlock Text="{Binding Subtitle}" Style="{StaticResource SectionSubtitle}"
-                                           TextTrimming="CharacterEllipsis" loc:TrimmedText.ShowInFullOnHover="True"/>
-                            </StackPanel>
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button Content="{loc:Loc History_Refresh}" Click="OnHistoryRefresh" MinWidth="86"/>
-                                <Button Content="{loc:Loc History_Export}" Click="OnHistoryExport" MinWidth="86" Margin="8,0,0,0"
-                                        IsEnabled="{Binding CanExport}" ToolTip="{loc:Loc History_ExportHint}"
-                                        ToolTipService.ShowOnDisabled="True"/>
-                            </StackPanel>
-                            <WrapPanel x:Name="HistoryChoices" Grid.Row="1" Grid.ColumnSpan="2" Margin="0,6,0,0"
-                                       ToolTip="{loc:Loc History_PeriodHint}" AutomationProperties.HelpText="{loc:Loc History_PeriodHint}">
-                                <RadioButton Content="{loc:Loc History_Span24h}" IsChecked="{Binding Is24Hours}"
-                                             Margin="0,0,12,0" GroupName="HistorySpan"/>
-                                <RadioButton Content="{loc:Loc History_Span7d}" IsChecked="{Binding Is7Days}"
-                                             Margin="0,0,12,0" GroupName="HistorySpan"/>
-                                <RadioButton Content="{loc:Loc History_Span30d}" IsChecked="{Binding Is30Days}"
-                                             Margin="0,0,12,0" GroupName="HistorySpan"/>
-                                <RadioButton Content="{loc:Loc History_Span90d}" IsChecked="{Binding Is90Days}"
-                                             Margin="0,0,12,0" GroupName="HistorySpan"/>
-                                <RadioButton x:Name="History12MonthsRadio" Content="{loc:Loc History_Span12m}" IsChecked="{Binding Is12Months}"
-                                             Margin="0,0,12,0" GroupName="HistorySpan"
-                                             IsEnabled="{Binding CanShow12Months}" ToolTip="{Binding TwelveMonthsHint}"
-                                             ToolTipService.ShowOnDisabled="True"/>
-                                <StackPanel Orientation="Horizontal">
-                                    <RadioButton Content="{loc:Loc History_CustomRange}" IsChecked="{Binding IsCustom}"
-                                                 GroupName="HistorySpan" Margin="0,0,8,0"/>
-                                    <DatePicker x:Name="HistoryStartDate" SelectedDate="{Binding RangeStart, Mode=TwoWay}"
-                                                Language="{Binding DateLanguage}" MinWidth="128" VerticalAlignment="Center"
-                                                AutomationProperties.Name="{loc:Loc History_StartDate}" ToolTip="{loc:Loc History_StartDate}"/>
-                                    <TextBlock Text="–" Margin="6,0" VerticalAlignment="Center"/>
-                                    <DatePicker x:Name="HistoryEndDate" SelectedDate="{Binding RangeEnd, Mode=TwoWay}"
-                                                Language="{Binding DateLanguage}" MinWidth="128" VerticalAlignment="Center"
-                                                AutomationProperties.Name="{loc:Loc History_EndDate}" ToolTip="{loc:Loc History_EndDate}"/>
-                                </StackPanel>
-                            </WrapPanel>
-                        </Grid>
-                    </Border>
-
-                    <Grid Grid.Row="1">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="*" MinHeight="96" MaxHeight="164"/>
-                            <RowDefinition Height="8"/>
-                            <RowDefinition Height="2.5*" MinHeight="108"/>
-                        </Grid.RowDefinitions>
-
-                        <Border Grid.Row="0" Style="{StaticResource CardBorder}" Padding="12,5">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
-                                </Grid.RowDefinitions>
-                                <DockPanel Margin="0,0,0,3">
-                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="16,0,0,0" VerticalAlignment="Center">
-                                        <Rectangle Width="10" Height="10" Fill="{DynamicResource DownloadBrush}"/>
-                                        <TextBlock Text="{loc:Loc History_Received}" Style="{StaticResource SectionSubtitle}" Margin="7,0,16,0"/>
-                                        <Rectangle Width="10" Height="10" Fill="{DynamicResource UploadBrush}"/>
-                                        <TextBlock Text="{loc:Loc History_Sent}" Style="{StaticResource SectionSubtitle}" Margin="7,0,0,0"/>
-                                    </StackPanel>
-                                    <ComboBox x:Name="HistoryProcessCombo" ItemsSource="{Binding Targets}" SelectedItem="{Binding SelectedTarget}"
-                                              TextSearch.TextPath="Label" ToolTip="{Binding SelectedTarget.Label}"
-                                              MinHeight="26" Padding="8,2" AutomationProperties.Name="{loc:Loc History_ProcessFilterAutomation}">
-                                        <ComboBox.ItemsPanel>
-                                            <ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate>
-                                        </ComboBox.ItemsPanel>
-                                        <ComboBox.ItemTemplate>
-                                            <DataTemplate>
-                                                <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Label}"/>
-                                            </DataTemplate>
-                                        </ComboBox.ItemTemplate>
-                                    </ComboBox>
-                                </DockPanel>
-                                <lvc:CartesianChart Grid.Row="1" Visibility="{Binding HasChartData, Converter={StaticResource BoolToVisibility}}"
-                                                    LayoutTransform="{DynamicResource ChartScale}"
-                                                    TooltipTextSize="{DynamicResource ChartTooltipTextSize}"
-                                                    Background="{DynamicResource PanelBackgroundBrush}"
-                                                    Series="{Binding HistorySeries}"
-                                                    YAxes="{Binding HistoryYAxes}"
-                                                    XAxes="{Binding HistoryXAxes}"
-                                                    TooltipBackgroundPaint="{Binding TooltipBackgroundPaint}"
-                                                    TooltipTextPaint="{Binding TooltipTextPaint}"
-                                                    AnimationsSpeed="{x:Static loc:Motion.ChartSpeed}"
-                                                    AutomationProperties.Name="{loc:Loc History_Automation}"/>
-                                <TextBlock Grid.Row="1" Text="{Binding ChartEmptyText}" Style="{StaticResource EmptyListText}" Margin="24,0"
-                                           loc:Announce.Text="{Binding ChartEmptyText}"/>
-                                <Label Grid.Row="1" Style="{StaticResource LoadingRows}" AutomationProperties.Name="{loc:Loc Loading_Automation}"
-                                       Visibility="{Binding IsLoadingChart, Converter={StaticResource BoolToVisibility}}"/>
-                            </Grid>
-                        </Border>
-
-                        <Border Grid.Row="2" Style="{StaticResource CardBorder}" Padding="0">
-                            <Grid>
-                                <DataGrid x:Name="TopAppsGrid" ItemsSource="{Binding TopApplicationsView}"
-                                          SelectedItem="{Binding SelectedApplication, Mode=TwoWay}" IsSynchronizedWithCurrentItem="False"
-                                          Style="{StaticResource DataGridStyle}" RowHeight="NaN" MinRowHeight="46" ColumnHeaderHeight="32"
-                                          CanUserSortColumns="True" Sorting="OnHistorySorting" LoadingRow="OnHistoryLoadingRow"
-                                          FrozenColumnCount="1" EnableRowVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling"
-                                          HorizontalScrollBarVisibility="Auto" loc:RoundedClip.Radius="9"
-                                          AutomationProperties.Name="{loc:Loc History_TopAppsAutomation}">
-                                    <DataGrid.Columns>
-                                        <DataGridTemplateColumn Header="{loc:Loc Column_Process}" SortMemberPath="ProcessName" Width="2.4*" MinWidth="185"
-                                                                ClipboardContentBinding="{Binding Target.Label}">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <DockPanel ToolTip="{Binding Target.Label}" AutomationProperties.Name="{Binding Target.Label}">
-                                                        <Grid Width="22" Height="22" Margin="0,0,9,0">
-                                                            <Image Source="{Binding AppIcon}" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                                            <Path Data="M2,3.5 H20 V18.5 H2 Z M2,7 H20" StrokeThickness="1"
-                                                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridCell}}">
-                                                                <Path.Style>
-                                                                    <Style TargetType="Path">
-                                                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                                                        <Style.Triggers>
-                                                                            <DataTrigger Binding="{Binding AppIcon}" Value="{x:Null}">
-                                                                                <Setter Property="Visibility" Value="Visible"/>
-                                                                            </DataTrigger>
-                                                                        </Style.Triggers>
-                                                                    </Style>
-                                                                </Path.Style>
-                                                            </Path>
-                                                        </Grid>
-                                                        <StackPanel>
-                                                            <TextBlock Style="{StaticResource CellText}">
-                                                                <Run Text="{Binding Target.FileName, Mode=OneWay}" FontWeight="SemiBold"/>
-                                                                <Run Text="{Binding Description, Mode=OneWay}" FontSize="11"/>
-                                                            </TextBlock>
-                                                            <TextBlock Text="{Binding Target.PathLabel}" Style="{StaticResource CellText}" FontSize="11"/>
-                                                        </StackPanel>
-                                                    </DockPanel>
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
-                                        <DataGridTextColumn Header="{loc:Loc Metric_Download}" Binding="{Binding DownloadedDisplay}" SortMemberPath="BytesReceived"
-                                                            Width="*" MinWidth="92" HeaderStyle="{StaticResource GridHeaderNumber}" ElementStyle="{StaticResource CellNumber}"/>
-                                        <DataGridTextColumn Header="{loc:Loc Metric_Upload}" Binding="{Binding UploadedDisplay}" SortMemberPath="BytesSent"
-                                                            Width="*" MinWidth="92" HeaderStyle="{StaticResource GridHeaderNumber}" ElementStyle="{StaticResource CellNumber}"/>
-                                        <DataGridTextColumn Header="{loc:Loc History_ColumnTotal}" Binding="{Binding TotalDisplay}" SortMemberPath="TotalBytes"
-                                                            Width="*" MinWidth="86" HeaderStyle="{StaticResource GridHeaderNumber}" ElementStyle="{StaticResource CellNumber}"/>
-                                        <DataGridTemplateColumn Header="{loc:Loc History_ColumnShare}" SortMemberPath="SharePercent" Width="1.1*" MinWidth="85"
-                                                                ClipboardContentBinding="{Binding ShareDisplay}" HeaderStyle="{StaticResource GridHeaderNumber}">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <DockPanel>
-                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding ShareDisplay}" Style="{StaticResource CellNumber}" MinWidth="48"/>
-                                                        <ProgressBar Style="{StaticResource ShareBar}" Value="{Binding SharePercent, Mode=OneWay}" Maximum="100"
-                                                                     Margin="0,0,4,0" AutomationProperties.Name="{Binding ShareDisplay}"/>
-                                                    </DockPanel>
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
-                                        <DataGridTemplateColumn Header="{loc:Loc History_ProgramInfo}" Width="1.6*" MinWidth="135"
-                                                                CanUserSort="False" ClipboardContentBinding="{Binding Vendor}">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <StackPanel ToolTip="{loc:Loc History_SignatureHint}">
-                                                        <TextBlock Text="{Binding Vendor}" Style="{StaticResource CellText}"/>
-                                                        <TextBlock Text="{Binding Signature}" Style="{StaticResource CellText}" FontSize="11"/>
-                                                    </StackPanel>
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
-                                        <DataGridTextColumn Header="{loc:Loc Column_State}" Binding="{Binding FileStatus}" Width="1.1*" MinWidth="96"
-                                                            CanUserSort="False" ElementStyle="{StaticResource CellText}"/>
-                                        <DataGridTemplateColumn Header="{loc:Loc Column_Action}" Width="Auto" MinWidth="80" CanUserSort="False">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <Button Content="{loc:Loc Column_Limit}" Click="OnHistorySetLimit"
-                                                            AutomationProperties.Name="{Binding LimitHint}" ToolTipService.ShowOnDisabled="True">
-                                                        <Button.Style>
-                                                            <Style TargetType="Button" BasedOn="{StaticResource CompactButton}">
-                                                                <Setter Property="IsEnabled" Value="{Binding CanSetLimit}"/>
-                                                                <Setter Property="ToolTip" Value="{Binding LimitHint}"/>
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding DataContext.RulesViewModel.CanEdit, RelativeSource={RelativeSource AncestorType=Window}}" Value="False">
-                                                                        <Setter Property="IsEnabled" Value="False"/>
-                                                                        <Setter Property="ToolTip" Value="{Binding DataContext.RulesViewModel.EditHint, RelativeSource={RelativeSource AncestorType=Window}}"/>
-                                                                    </DataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </Button.Style>
-                                                    </Button>
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
-                                    </DataGrid.Columns>
-                                </DataGrid>
-                                <TextBlock x:Name="TopAppsEmptyText" Text="{Binding TopEmptyText}" Margin="0,32,0,0"
-                                           Style="{StaticResource EmptyListText}"/>
-                                <Label Margin="0,32,0,0" Style="{StaticResource LoadingRows}" AutomationProperties.Name="{loc:Loc Loading_Automation}"
-                                       Visibility="{Binding IsLoadingTop, Converter={StaticResource BoolToVisibility}}"/>
-                            </Grid>
-                        </Border>
-                    </Grid>
-                </Grid>
-            </TabItem>
-
             <TabItem Header="{loc:Loc Tab_ConnectionLog}" x:Name="ConnectionLogTab">
                 <Grid Margin="0,12,0,0" DataContext="{Binding ConnectionLogViewModel}">
                     <Grid.RowDefinitions>
@@ -1456,7 +1564,7 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
                                 <TextBlock Text="{loc:Loc ConnLog_Title}" Style="{StaticResource SectionTitle}" TextTrimming="CharacterEllipsis"/>
-                                <TextBlock Text="{loc:Loc ConnLog_Subtitle}" Style="{StaticResource SectionSubtitle}"
+                                <TextBlock Text="{Binding Subtitle}" Style="{StaticResource SectionSubtitle}"
                                            TextTrimming="CharacterEllipsis" loc:TrimmedText.ShowInFullOnHover="True"/>
                             </StackPanel>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
@@ -1466,15 +1574,17 @@
                                              MinHeight="34" Height="34" Padding="10,4" FontSize="12"
                                              KeyDown="OnSearchBoxKeyDown"
                                              AutomationProperties.Name="{loc:Loc ConnLog_SearchAutomation}"/>
-                                    <TextBlock Text="{loc:Loc ConnLog_SearchPlaceholder}" Style="{StaticResource SearchPlaceholder}"
+                                    <TextBlock Text="{Binding SearchPlaceholder}" Style="{StaticResource SearchPlaceholder}"
                                                Tag="{Binding Text, ElementName=ConnectionLogSearchBox}"/>
                                 </Grid>
-                                <RadioButton Content="{loc:Loc ConnLog_FilterAll}" IsChecked="{Binding IsFilterAll}"
-                                             Margin="0,0,10,0" GroupName="ConnLogFilter" VerticalAlignment="Center"/>
-                                <RadioButton Content="{loc:Loc ConnLog_FilterBlocked}" IsChecked="{Binding IsFilterBlocked}"
-                                             Margin="0,0,10,0" GroupName="ConnLogFilter" VerticalAlignment="Center"/>
-                                <RadioButton Content="{loc:Loc ConnLog_FilterWaiting}" IsChecked="{Binding IsFilterWaiting}"
-                                             Margin="0,0,14,0" GroupName="ConnLogFilter" VerticalAlignment="Center"/>
+                                <StackPanel Orientation="Horizontal" Visibility="{Binding ShowsActionFilters, Converter={StaticResource BoolToVisibility}}">
+                                    <RadioButton Content="{loc:Loc ConnLog_FilterAll}" IsChecked="{Binding IsFilterAll}"
+                                                 Margin="0,0,10,0" GroupName="ConnLogFilter" VerticalAlignment="Center"/>
+                                    <RadioButton Content="{loc:Loc ConnLog_FilterBlocked}" IsChecked="{Binding IsFilterBlocked}"
+                                                 Margin="0,0,10,0" GroupName="ConnLogFilter" VerticalAlignment="Center"/>
+                                    <RadioButton Content="{loc:Loc ConnLog_FilterWaiting}" IsChecked="{Binding IsFilterWaiting}"
+                                                 Margin="0,0,14,0" GroupName="ConnLogFilter" VerticalAlignment="Center"/>
+                                </StackPanel>
                                 <Button Content="{loc:Loc History_Refresh}" Click="OnConnectionLogRefresh" MinWidth="78"/>
                                 <Button Content="{loc:Loc ConnLog_Copy}" Click="OnConnectionLogCopy" MinWidth="70" Margin="8,0,0,0"
                                         IsEnabled="{Binding CanCopy}" ToolTip="{loc:Loc ConnLog_CopyHint}"
@@ -1523,8 +1633,13 @@
                                         </DataGridTemplateColumn.CellTemplate>
                                     </DataGridTemplateColumn>
                                     <DataGridTextColumn Header="{loc:Loc ConnLog_ColumnProtocol}" Binding="{Binding Protocol}" SortMemberPath="Protocol" Width="0.6*" MinWidth="76" ElementStyle="{StaticResource CellText}"/>
+                                    <DataGridTextColumn Header="{loc:Loc ConnLog_Route}" Binding="{Binding RouteDisplay}" SortMemberPath="RouteDisplay" Width="Auto" ElementStyle="{StaticResource CellText}"/>
                                     <DataGridTextColumn Header="{loc:Loc ConnLog_ColumnRemote}" Binding="{Binding RemoteDisplay}" SortMemberPath="RemoteDisplay" Width="2.1*" ElementStyle="{StaticResource CellText}"/>
-                                    <DataGridTextColumn Header="{loc:Loc ConnLog_ColumnRule}" Binding="{Binding RuleDisplay}" SortMemberPath="RuleDisplay" Width="1.2*" ElementStyle="{StaticResource CellText}"/>
+                                    <DataGridTextColumn Binding="{Binding DetailDisplay}" SortMemberPath="DetailDisplay" Width="1.2*" ElementStyle="{StaticResource CellText}">
+                                        <DataGridTextColumn.Header>
+                                            <TextBlock Text="{Binding DataContext.DetailColumnHeader, RelativeSource={RelativeSource AncestorType=DataGrid}}"/>
+                                        </DataGridTextColumn.Header>
+                                    </DataGridTextColumn>
                                 </DataGrid.Columns>
                             </DataGrid>
                             <TextBlock x:Name="ConnectionLogEmptyText" Text="{Binding EmptyMessage}"

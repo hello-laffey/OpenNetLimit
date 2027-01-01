@@ -7,6 +7,7 @@ public class IpcProtocolTests
 {
     [Theory]
     [InlineData("SNAPSHOT")]
+    [InlineData("STATS_SESSION")]
     [InlineData("RULES")]
     [InlineData("EXPLAIN_RULES")]
     [InlineData("PROCESSES")]
@@ -34,6 +35,7 @@ public class IpcProtocolTests
     [InlineData("SET_API_KEY")]
     [InlineData("CLEAR_API_KEY")]
     [InlineData("SET_REST_API")]
+    [InlineData("STATS_RESET")]
     public void WriteCommands_AreValid_AndRequireAdmin(string command)
     {
         Assert.True(IpcProtocol.IsValidCommand(command));

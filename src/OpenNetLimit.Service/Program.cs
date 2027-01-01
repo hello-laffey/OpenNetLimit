@@ -10,12 +10,36 @@ using OpenNetLimit.Service.Geo;
 using OpenNetLimit.Service.IPC;
 using OpenNetLimit.Service.Storage;
 
+var portable = EngineLifetime.TakePortableFlag(ref args);
+if (portable && (!Console.IsInputRedirected || !EngineWorker.IsRunningAsAdmin()))
+    return 1;
+
+// Acquire before touching shared state. A previous UI may still be flushing its last sample.
+using var engineMutex = new Mutex(false, @"Global\OpenNetLimit.Engine");
+if (!EngineLifetime.Acquire(engineMutex, TimeSpan.FromSeconds(8)))
+    return 2;
+
+if (args is ["--relocate-data", var destination])
+{
+    try { return StorageMigration.Run(destination); }
+    finally { engineMutex.ReleaseMutex(); }
+}
+if (OpenNetLimit.Core.DataLocation.Root is { } configured)
+{
+    // Do not recreate a missing volume, follow junctions, or silently start with an empty C: store.
+    StorageMigration.CheckDirectory(configured);
+    if (Path.Exists(EngineWorker.DefaultDataDir))
+        StorageMigration.CheckDirectory(EngineWorker.DefaultDataDir);
+}
+
 // Before anything reads the folder: the saved API key and the country database are looked up
 // while the services are put together.
 var dataFolder = DataFolderAccess.Secure(EngineWorker.DefaultDataDir);
 
 var monitorOnly = MonitorWorker.Requested(ref args, Environment.GetEnvironmentVariable("OPENNETLIMIT_MONITOR_ONLY"));
 var builder = Host.CreateApplicationBuilder(args);
+if (portable)
+    builder.Logging.ClearProviders(); // No Windows event source or service registration.
 
 builder.Logging.AddSimpleConsole(options =>
 {
@@ -23,11 +47,15 @@ builder.Logging.AddSimpleConsole(options =>
     options.SingleLine = true;
 });
 
-builder.Logging.AddEventLog(settings =>
+if (!portable)
 {
-    settings.SourceName = "OpenNetLimit";
-    settings.LogName = "Application";
-});
+    builder.Logging.AddEventLog(settings =>
+    {
+        settings.SourceName = "OpenNetLimit";
+        settings.LogName = "Application";
+    });
+    builder.Services.AddWindowsService(options => options.ServiceName = "OpenNetLimit");
+}
 
 builder.Services.AddSingleton<IFlowTracker, FlowTracker>();
 builder.Services.AddSingleton<IRateLimiter, ProcessRateLimiter>();
@@ -88,6 +116,7 @@ builder.Services.AddSingleton(services =>
         MayLoadStateFile = dataFolder.MayLoad,
         IntegrationStatusStamper = diag =>
         {
+            diag.Portable = portable;
             diag.GeoIpEnabled = geo.IsLoaded;
             diag.GeoIpSource = geo.DatabasePath is null ? null : geo.IsLoaded ? "Offline (MMDB)" : "Offline (MMDB error)";
             diag.ApiKeyConfigured = !string.IsNullOrWhiteSpace(rest.ApiKey);
@@ -102,12 +131,15 @@ builder.Services.AddSingleton<RestApiRouter>();
 MonitorWorker.Register(builder.Services, monitorOnly);
 builder.Services.AddHostedService<RestApiServer>();
 
-builder.Services.AddWindowsService(options =>
-{
-    options.ServiceName = "OpenNetLimit";
-});
-
 var host = builder.Build();
+if (portable)
+{
+    var lifetime = host.Services.GetRequiredService<IHostApplicationLifetime>();
+    lifetime.ApplicationStarted.Register(() =>
+    {
+        _ = EngineLifetime.WatchOwnerAsync(Console.OpenStandardInput(), lifetime.StopApplication);
+    });
+}
 System.Diagnostics.Trace.Listeners.Add(new LoggerTraceListener(
     host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("OpenNetLimit.Engine")));
 if (dataFolder.Warnings.Count > 0)
@@ -116,4 +148,6 @@ if (dataFolder.Warnings.Count > 0)
     foreach (var warning in dataFolder.Warnings)
         dataFolderLog.LogWarning("{Warning}", warning);
 }
-host.Run();
+try { host.Run(); }
+finally { engineMutex.ReleaseMutex(); }
+return 0;

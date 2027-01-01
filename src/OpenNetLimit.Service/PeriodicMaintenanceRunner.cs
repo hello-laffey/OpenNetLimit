@@ -164,6 +164,7 @@ internal sealed class PeriodicMaintenanceRunner
                     _unsaved.Rows, _unsaved.ByHour().First().Timestamp);
             _keepsHistory = false;
             _controlPlane.StatsProvider = null;
+            _controlPlane.ResetHistoryHandler = null;
             _statsDb?.Dispose();
             _statsDb = null;
         }
@@ -341,9 +342,37 @@ internal sealed class PeriodicMaintenanceRunner
             _controlPlane.RefuseUntrusted(_statsDbPath + suffix);
         _statsDb = new TrafficStatsDb(_statsDbPath, _utcNow);
         _controlPlane.StatsProvider = _statsDb;
+        _controlPlane.ResetHistoryHandler = ResetHistory;
         lock (_cleanupLock)
             _nextCleanupMs = _tickMs() + (long)CleanupInitialDelay.TotalMilliseconds;
         _logger.LogInformation("Traffic statistics database initialized at {Path}", _statsDbPath);
+    }
+
+    private void ResetHistory()
+    {
+        lock (_statsDbLock)
+        {
+            if (_statsDb is null)
+                throw new InvalidOperationException("stats unavailable");
+
+            // Draw the boundary before deleting. Traffic arriving during the transaction goes
+            // into the next interval. Neither session totals nor quota baselines are consumed.
+            var pending = _trafficMonitor.TakeUsage();
+            try
+            {
+                _statsDb.ClearHistory();
+            }
+            catch
+            {
+                _unsaved.Add(pending);
+                throw;
+            }
+            _unsaved.Reset();
+            _historyFailingSince = null;
+            _historyDropLogged = false;
+            _controlPlane.HistoryProblem = null;
+            _controlPlane.SaveProblems.Saved("history");
+        }
     }
 
     /// <summary>
@@ -369,13 +398,18 @@ internal sealed class PeriodicMaintenanceRunner
             }
             // With nothing to write it works on a database that can't be written too, so only a
             // write that carried something says the history is saved again.
-            bool carriesSomething = _unsaved.Rows > 0 || usage.Processes.Any(app => app.BytesReceived != 0 || app.BytesSent != 0);
+            bool retry = _unsaved.Rows > 0;
+            bool carriesSomething = retry || usage.LineDownloadBytesPerSecond > 0 || usage.LineUploadBytesPerSecond > 0
+                || usage.Processes.Any(TrafficStatsDb.HasUsage);
             bool wasClosed = _statsDb is null;
+            if (!carriesSomething && !wasClosed)
+                return;
             try
             {
                 if (_statsDb is null)
                     OpenHistory();
-                WriteUsage(_statsDb!, [.. _unsaved.ByHour(), usage]);
+                if (carriesSomething)
+                    WriteUsage(_statsDb!, retry ? [.. _unsaved.ByHour(), usage] : [usage]);
             }
             catch (Exception ex)
             {
@@ -384,12 +418,10 @@ internal sealed class PeriodicMaintenanceRunner
                 return;
             }
             // First thing after the write: anything that threw in between would send it all again.
-            _unsaved.Clear();
-            if (carriesSomething || wasClosed)
-            {
-                OnHistorySaved();
-                _controlPlane.SaveProblems.Saved("history");
-            }
+            if (retry)
+                _unsaved.Clear();
+            OnHistorySaved();
+            _controlPlane.SaveProblems.Saved("history");
         }
     }
 

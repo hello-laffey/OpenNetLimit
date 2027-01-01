@@ -48,6 +48,8 @@ public class ProcessViewModel : INotifyPropertyChanged
     // What the app's exited processes had moved. The service only reports the ones still running.
     private long _exitedReceived;
     private long _exitedSent;
+    private bool _exitedViaProxy;
+    private string? _routeKey;
 
     /// <summary>The app runs more than one process, and the opened row lists them.</summary>
     public bool HasProcesses => _processes.Count > 1;
@@ -66,25 +68,33 @@ public class ProcessViewModel : INotifyPropertyChanged
     {
         var processes = app.Processes;
         if (app.Path is null || !app.Path.Equals(SharedPath, StringComparison.OrdinalIgnoreCase))
+        {
             _exitedReceived = _exitedSent = 0;
+            _exitedViaProxy = false;
+        }
         else
         {
             foreach (var exited in _processes.Where(was =>
                 !processes.Any(p => p.ProcessId == was.ProcessId && p.FirstSeenAt == was.FirstSeenAt)))
             {
-                _exitedReceived += exited.TotalBytesReceived;
-                _exitedSent += exited.TotalBytesSent;
+                _exitedReceived += exited.TotalBytesReceived + exited.ProxyBytesReceived;
+                _exitedSent += exited.TotalBytesSent + exited.ProxyBytesSent;
+                _exitedViaProxy |= exited.ProxyBytesReceived > 0 || exited.ProxyBytesSent > 0;
             }
         }
         SharedPath = app.Path;
-        TotalBytesReceived = app.Total.TotalBytesReceived + _exitedReceived;
-        TotalBytesSent = app.Total.TotalBytesSent + _exitedSent;
+        var total = app.Total;
+        TotalBytesReceived = total.TotalBytesReceived + total.ProxyBytesReceived + _exitedReceived;
+        TotalBytesSent = total.TotalBytesSent + total.ProxyBytesSent + _exitedSent;
+        var oldRoute = _routeKey;
+        _routeKey = total.IsProxy ? "Route_Forwarder"
+            : _exitedViaProxy || total.ProxyBytesReceived > 0 || total.ProxyBytesSent > 0 ? "Route_ProxyClient" : null;
         TotalDownDisplay = FormatTotalBytes(TotalBytesReceived);
         TotalUpDisplay = FormatTotalBytes(TotalBytesSent);
 
         var count = _processes.Count;
         _processes = processes;
-        if (processes.Count != count)
+        if (processes.Count != count || oldRoute != _routeKey)
         {
             OnPropertyChanged(nameof(HasProcesses));
             OnPropertyChanged(nameof(ProcessIdText));
@@ -242,6 +252,8 @@ public class ProcessViewModel : INotifyPropertyChanged
             var name = HasProcesses
                 ? string.Create(CultureInfo.InvariantCulture, $"{ShownName} ({_processes.Count})")
                 : ShownName;
+            if (_routeKey is not null)
+                name += " · " + LocalizationManager.Text(_routeKey);
             return IsOverLimit
                 ? name + Environment.NewLine + LocalizationManager.Format("Row_OverLimit",
                     ProcessRowText.RatesText(_overLimit.Download, _overLimit.Upload))
@@ -271,6 +283,7 @@ public class ProcessViewModel : INotifyPropertyChanged
     {
         ShownName,
         ShownName == DisplayName ? null : DisplayName,
+        _routeKey is null ? null : LocalizationManager.Text(_routeKey),
         HasProcesses
             ? LocalizationManager.Format("Process_CountHint", _processes.Count)
             : LocalizationManager.Format("Process_IdHint", ProcessId),

@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 
@@ -6,37 +5,14 @@ namespace OpenNetLimit.UI.Services;
 
 /// <summary>
 /// Each program's own name for itself (the file description Task Manager shows, such as
-/// "Microsoft Photos"), read from its file once and kept by path. One background thread reads
-/// them all, so a slow disk or network share never holds the window up.
+/// "Microsoft Photos"), kept for recently seen programs.
 /// </summary>
 internal static class AppNames
 {
-    private static readonly ConcurrentDictionary<string, Task<string?>> Names = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly BlockingCollection<Task> Waiting = StartReading();
+    private static readonly AppMetadataCache<string> Names = new(1024, Read);
 
     /// <summary>The description of the program at <paramref name="path"/>, null when it has none worth showing.</summary>
-    public static Task<string?> Of(string path) => Names.GetOrAdd(path, static path =>
-    {
-        var read = new Task<string?>(() => Read(path));
-        Waiting.Add(read);
-        return read;
-    });
-
-    private static BlockingCollection<Task> StartReading()
-    {
-        var waiting = new BlockingCollection<Task>();
-        new Thread(() =>
-        {
-            foreach (var read in waiting.GetConsumingEnumerable())
-                read.RunSynchronously();
-        })
-        {
-            IsBackground = true,
-            Priority = ThreadPriority.BelowNormal,
-            Name = "OpenNetLimit app names"
-        }.Start();
-        return waiting;
-    }
+    public static Task<string?> Of(string path) => Names.Of(path);
 
     private static string? Read(string path)
     {

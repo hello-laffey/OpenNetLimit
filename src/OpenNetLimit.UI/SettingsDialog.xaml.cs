@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.IO;
+using System.Security.Principal;
+using OpenNetLimit.Core;
 using System.Windows;
 using OpenNetLimit.Core.IPC;
 using OpenNetLimit.Core.Models;
@@ -30,6 +33,7 @@ public partial class SettingsDialog : Window
 
     /// <summary>Whether the REST API is to be on from now on, or null when that's as it was or can't be changed here.</summary>
     public bool? ResultRestApiOn { get; private set; }
+    public string? ResultDataRoot { get; private set; }
 
     private static readonly int[] HourlyChoices = [30, 60, 90, 180, 365];
     private static readonly int[] DailyChoices = [90, 180, 365, 730, HistoryRetention.Keep];
@@ -78,7 +82,18 @@ public partial class SettingsDialog : Window
         TextSizeCombo.SelectedItem = new TextSizeChoice(TextScale.Percent);
         CloseToTrayCheck.IsChecked = preferences.CloseToTray;
         StartMinimizedCheck.IsChecked = startMinimized;
+        PortableMonitorCheck.IsChecked = preferences.PortableMonitorOnly;
+        PortableSection.Visibility = diagnostics?.Portable == true || (diagnostics is null &&
+            ServiceStatusTracker.DetectInstallState() == ServiceInstallState.NotInstalled)
+            ? Visibility.Visible : Visibility.Collapsed;
         SpeedWindowCheck.IsChecked = preferences.SpeedWindowOpen;
+        StorageEnginePath.Text = DataLocation.EngineDirectory;
+        StorageProfilePath.Text = UiPaths.SettingsDirectory;
+        if (!SetupCheck.IsAdministrator())
+        {
+            ChooseStorageButton.IsEnabled = false;
+            ChooseStorageButton.ToolTip = StorageHint.Text = LocalizationManager.Text("Storage_Admin");
+        }
 
         var autoPause = autoPauseConfig ?? new AutoPauseConfig();
         // Unknown claims nothing, the way the history and metered lists stay empty, so it isn't shown as on.
@@ -134,6 +149,28 @@ public partial class SettingsDialog : Window
             RestApiHintText.Text = LocalizationManager.Text("Settings_RestApiOffByEnvironment");
         else if (!canChangeRestApi)
             RestApiCheck.ToolTip = LocalizationManager.Text("Settings_AutoPauseReadOnly");
+    }
+
+    private void OnChooseStorage(object sender, RoutedEventArgs e)
+    {
+        var picker = new Microsoft.Win32.OpenFolderDialog { Title = LocalizationManager.Text("Storage_PickParent") };
+        if (picker.ShowDialog(this) != true) return;
+        var root = Path.Combine(picker.FolderName, DataLocation.FolderName);
+        if (!DataLocation.CanCreate(root, DataLocation.EngineDirectory, UiPaths.SettingsDirectory))
+        {
+            ResultDataRoot = null;
+            StorageEnginePath.Text = DataLocation.EngineDirectory;
+            StorageProfilePath.Text = UiPaths.SettingsDirectory;
+            StorageHint.Text = LocalizationManager.Format("Storage_Invalid", root);
+            Announce.Now(StorageHint);
+            return;
+        }
+        using var identity = WindowsIdentity.GetCurrent();
+        ResultDataRoot = root;
+        StorageEnginePath.Text = Path.Combine(root, DataLocation.EngineName);
+        StorageProfilePath.Text = DataLocation.Profile(root, identity.User!.Value);
+        StorageHint.Text = LocalizationManager.Text("Storage_Pending");
+        Announce.Now(StorageHint);
     }
 
     private async void OnBackUp(object sender, RoutedEventArgs e)
@@ -194,7 +231,7 @@ public partial class SettingsDialog : Window
     // The section cards, in the order the list names them.
     private FrameworkElement[] Sections =>
     [
-        DisplaySection, BehaviorSection, AutoPauseSection,
+        DisplaySection, BehaviorSection, StorageSection, AutoPauseSection,
         MeteredSection, HistorySection, BackupSection, IntegrationsSection
     ];
 
@@ -302,8 +339,10 @@ public partial class SettingsDialog : Window
 
     private void OnSaveClick(object sender, RoutedEventArgs e)
     {
-        if (TakeResults())
-            DialogResult = true;
+        if (!TakeResults()) return;
+        if (ResultDataRoot is not null && ChoiceDialog.ForStorageChange().Ask(this) != WindowCloseAction.Close)
+            return;
+        DialogResult = true;
     }
 
     /// <summary>Reads what's picked into the results, or shows what's wrong and gives false.</summary>
@@ -326,6 +365,7 @@ public partial class SettingsDialog : Window
         ResultPreferences = ResultPreferences with
         {
             CloseToTray = CloseToTrayCheck.IsChecked == true,
+            PortableMonitorOnly = PortableMonitorCheck.IsChecked == true,
             UseBitsPerSecond = BitsPerSecondRadio.IsChecked == true,
             SpeedWindowOpen = SpeedWindowCheck.IsChecked == true,
             // Left alone, it goes on following Windows.

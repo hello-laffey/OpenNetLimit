@@ -54,6 +54,9 @@ internal sealed record AppTraffic(string? Path, ProcessTrafficInfo Total, IReadO
         CurrentUploadBytesPerSecond = processes.Sum(p => p.CurrentUploadBytesPerSecond),
         TotalBytesReceived = processes.Sum(p => p.TotalBytesReceived),
         TotalBytesSent = processes.Sum(p => p.TotalBytesSent),
+        ProxyBytesReceived = processes.Sum(p => p.ProxyBytesReceived),
+        ProxyBytesSent = processes.Sum(p => p.ProxyBytesSent),
+        IsProxy = processes.Any(p => p.IsProxy),
         // They share one limit, but a process with nothing open when the rule was made hasn't got it yet.
         DownloadLimitBytesPerSecond = processes.Min(p => p.DownloadLimitBytesPerSecond),
         UploadLimitBytesPerSecond = processes.Min(p => p.UploadLimitBytesPerSecond),

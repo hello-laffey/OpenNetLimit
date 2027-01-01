@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$MonitorOnly)
+param([switch]$MonitorOnly, [switch]$CheckOnly)
 
 $ErrorActionPreference = 'Stop'
 $serviceName = 'OpenNetLimit'
@@ -17,13 +17,19 @@ $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = [Security.Principal.WindowsPrincipal]::new($identity)
 $isAdministrator = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
-if (-not $isAdministrator) {
+# The UI checks the actual package before it stops a portable engine. The elevated
+# installation repeats every check; this read-only result is never an authorization.
+if ($CheckOnly) {
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+}
+elseif (-not $isAdministrator) {
     Write-Error 'Open an Administrator PowerShell window, then run this script again.'
     exit 1
 }
 
 foreach ($needed in $fileList, (Join-Path $source 'OpenNetLimit.Service.exe')) {
     if (-not (Test-Path -LiteralPath $needed -PathType Leaf)) {
+        if ($CheckOnly) { Write-Output $needed; exit 10 }
         Write-Error "$needed is missing. Unpack the whole ZIP, then run the script from there."
         exit 1
     }
@@ -84,6 +90,7 @@ function Get-ForeignProgram([string] $PathName) {
 
 $foreign = Get-ForeignProgram (Get-CimInstance -ClassName Win32_Service -Filter "Name='$serviceName'").PathName
 if ($foreign) {
+    if ($CheckOnly) { Write-Output $foreign; exit 11 }
     Write-Error ("Nothing was installed. The $serviceName service on this PC runs $foreign, which is another program. " +
         "Uninstall that program first, then run this script again.")
     exit 1
@@ -92,11 +99,26 @@ if ($foreign) {
 # The new service would start with files that someone else could have swapped before they were copied.
 $writer = Get-OtherWriter $source $identity.User.Value
 if ($writer) {
+    if ($CheckOnly) { Write-Output $writer; exit 12 }
     Write-Error ("Nothing was installed. $writer, and the service runs with full control of this PC. " +
         "Unpack the ZIP again into a folder only administrators can change, like $env:ProgramFiles, then run the script from there: " +
         "Expand-Archive <the ZIP> '$env:ProgramFiles'")
     exit 1
 }
+
+$files = @(Get-Content -LiteralPath $fileList -Encoding UTF8)
+if ('OpenNetLimit.Service.exe' -notin $files) {
+    if ($CheckOnly) { Write-Output $fileList; exit 10 }
+    throw "Missing service executable in $fileList."
+}
+foreach ($file in $files) {
+    if (-not $file -or [IO.Path]::IsPathRooted($file) -or $file -match '(^|[\\/])\.\.([\\/]|$)' -or
+        -not (Test-Path -LiteralPath (Join-Path $source $file) -PathType Leaf)) {
+        if ($CheckOnly) { Write-Output $file; exit 10 }
+        throw "Invalid or missing service file: $file"
+    }
+}
+if ($CheckOnly) { exit 0 }
 
 # Every WinDivert program shares one driver, and Windows runs it from the files of whichever started
 # it. It's only stopped when its file is in a folder that's about to go. Another program's would
@@ -133,7 +155,7 @@ $oldFolder = "$serviceFolder.old"
 foreach ($leftover in $newFolder, $oldFolder) {
     if (Test-Path -LiteralPath $leftover) { Remove-Item -LiteralPath $leftover -Recurse -Force }
 }
-foreach ($file in Get-Content -LiteralPath $fileList -Encoding UTF8) {
+foreach ($file in $files) {
     $target = Join-Path $newFolder $file
     New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $source $file) -Destination $target

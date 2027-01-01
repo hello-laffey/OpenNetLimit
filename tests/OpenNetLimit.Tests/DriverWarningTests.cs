@@ -57,6 +57,7 @@ public sealed class DriverWarningTests
             var window = new MainWindow { Width = 1120, Height = 860 };
             try
             {
+                window.RealtimeTab.IsSelected = true;
                 var viewModel = Assert.IsType<MainViewModel>(window.DataContext);
                 Report(viewModel, Fine);
                 LayOut(window);

@@ -76,6 +76,7 @@ internal sealed class MonitorWorker : BackgroundService
     public override Task StartAsync(CancellationToken cancellationToken)
     {
         _control.DiagnosticProvider = Diagnostics;
+        _control.ConnectionLogProvider = _events.GetRecentConnectionLog;
         if (!_isAdmin())
         {
             _error = "仅监控模式需要以管理员身份运行服务才能读取 Windows ETW 网络事件。";

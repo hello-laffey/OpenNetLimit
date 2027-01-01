@@ -44,6 +44,14 @@ internal static class ServiceStart
         return both;
     }
 
+    internal static ProcessStartInfo BuildStopInfo()
+    {
+        var info = UiPreferences.BuildElevationStartInfo(Path.Combine(Environment.SystemDirectory, "sc.exe"),
+            ["stop", ServiceStatusTracker.ServiceName])!;
+        info.WindowStyle = ProcessWindowStyle.Hidden;
+        return info;
+    }
+
     /// <summary>Sets the running service to start with Windows, as administrator, and leaves it running.</summary>
     internal static ProcessStartInfo BuildStartWithWindowsInfo()
     {

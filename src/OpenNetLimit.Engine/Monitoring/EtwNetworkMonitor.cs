@@ -25,28 +25,34 @@ public sealed class EtwNetworkMonitor : IDisposable
     private readonly IServiceHosts? _services;
     private readonly Func<uint, string?> _pathOf;
     private readonly IEtwSession _session;
+    private readonly ObservedConnectionLog _connections;
+    private readonly ProxyListeners? _proxies;
 
     // Only the ProcessTrace thread accesses this. Avoid allocating an IPAddress per event without
     // keeping an unbounded list of peers. IPv4 and its IPv6-mapped form have the same scope.
-    private readonly Dictionary<UInt128, TrafficScope> _scopes = [];
+    private readonly Dictionary<UInt128, (IPAddress Address, TrafficScope Scope)> _scopes = [];
 
     public static TrafficMonitor CreateTrafficMonitor(IServiceHosts services) =>
         new(TimeSpan.FromSeconds(1), rateLimiter: null, sampleOnTimer: true, services, HeldProcess.Hold,
-            tokenCheck: ProcessToken.CheckCached);
+            tokenCheck: ProcessToken.CheckCached) { Proxies = ProxyListeners.Shared };
 
     public EtwNetworkMonitor(ITrafficMonitor traffic, IServiceHosts services)
         : this(traffic, new WindowsEtwSession(KernelNetwork), ProcessImage.PathOf, services) { }
 
     internal EtwNetworkMonitor(ITrafficMonitor traffic, IEtwSession session, Func<uint, string?> pathOf,
-        IServiceHosts? services = null)
+        IServiceHosts? services = null, Func<long>? tickMs = null)
     {
         _traffic = traffic;
+        _proxies = (traffic as TrafficMonitor)?.Proxies;
         _services = services;
         _pathOf = pathOf;
         _session = session;
+        _connections = new ObservedConnectionLog(tickMs ?? (() => Environment.TickCount64));
     }
 
     public bool IsRunning => _session.IsRunning;
+
+    public IReadOnlyList<ConnectionLogEntry> GetRecentConnectionLog() => _connections.GetRecent();
 
     /// <summary>Starts once, on service startup. Failure must never switch to interception.</summary>
     public void Start()
@@ -71,7 +77,9 @@ public sealed class EtwNetworkMonitor : IDisposable
             TcpSend6 or TcpReceive6 or UdpSend6 or UdpReceive6 => 16,
             _ => 0
         };
-        if (version != 0 || width == 0 || data.Length < 20 + 2 * width + (id is TcpSend4 or TcpSend6 ? 8 : 0))
+        int ports = 8 + 2 * width;
+        int connectionId = ports + 8 + (id is TcpSend4 or TcpSend6 ? 8 : 0);
+        if (version != 0 || width == 0 || data.Length < connectionId + 4)
             return;
         uint pid = BinaryPrimitives.ReadUInt32LittleEndian(data);
         int size = BinaryPrimitives.ReadInt32LittleEndian(data[4..]);
@@ -81,7 +89,12 @@ public sealed class EtwNetworkMonitor : IDisposable
         bool send = id is TcpSend4 or TcpSend6 or UdpSend4 or UdpSend6;
         var destination = data.Slice(8, width);
         var source = data.Slice(8 + width, width);
-        var scope = destination.SequenceEqual(source) ? TrafficScope.All : ScopeOf(send ? destination : source);
+        var remote = send ? destination : source;
+        var local = send ? source : destination;
+        var remoteAddress = AddressKey(remote);
+        var localAddress = AddressKey(local);
+        var peer = Peer(remoteAddress, remote);
+        var scope = remoteAddress == localAddress ? TrafficScope.All : peer.Scope;
 
         // TrafficMonitor holds the process until exit and removes it before the ID can be reused.
         // Cache neither names nor paths independently of that lifetime.
@@ -91,20 +104,41 @@ public sealed class EtwNetworkMonitor : IDisposable
             ?? (pid == 4 ? "System" : $"PID-{pid}");
         if (known is null)
             _services?.Resolve(pid, name);
-        _traffic.RecordBytes(pid, name, size, send, path, scope: scope);
+        ushort dport = BinaryPrimitives.ReadUInt16BigEndian(data[ports..]);
+        ushort sport = BinaryPrimitives.ReadUInt16BigEndian(data[(ports + 2)..]);
+        bool tcp = id is TcpSend4 or TcpReceive4 or TcpSend6 or TcpReceive6;
+        var protocol = tcp ? TransportProtocol.Tcp : TransportProtocol.Udp;
+        bool client = false, listener = false;
+        if (scope == TrafficScope.All && _proxies is not null)
+        {
+            // ETW sees both sockets: only the side facing a known listener represents app usage.
+            client = _proxies.IsListener(protocol, peer.Address, send ? dport : sport);
+            listener = !client && _proxies.IsListener(protocol, Peer(localAddress, local).Address, send ? sport : dport);
+        }
+        _traffic.RecordBytes(pid, name, listener ? 0 : size, send, path, scope: scope, viaProxy: client);
         if (scope == TrafficScope.Internet)
             _traffic.RecordInternetBytes(size, size, send);
+        ulong socket = !tcp ? 0 : data.Length >= connectionId + 8
+            ? BinaryPrimitives.ReadUInt64LittleEndian(data[connectionId..])
+            : BinaryPrimitives.ReadUInt32LittleEndian(data[connectionId..]);
+        var owner = known ?? _traffic.GetProcessInfo(pid);
+        string route = ConnectionLogEntry.RouteOf(scope, client, listener || (scope == TrafficScope.Internet && owner?.IsProxy == true));
+        _connections.Observe(new ObservedConnectionLog.Flow(pid, owner,
+            tcp, socket, width == 16, localAddress, send ? sport : dport, remoteAddress, send ? dport : sport, route), name);
     }
 
-    private TrafficScope ScopeOf(ReadOnlySpan<byte> address)
+    private static UInt128 AddressKey(ReadOnlySpan<byte> address) => address.Length == 4
+        ? 0xffff00000000UL | BinaryPrimitives.ReadUInt32BigEndian(address)
+        : BinaryPrimitives.ReadUInt128BigEndian(address);
+
+    private (IPAddress Address, TrafficScope Scope) Peer(UInt128 key, ReadOnlySpan<byte> address)
     {
-        UInt128 key = address.Length == 4
-            ? 0xffff00000000UL | BinaryPrimitives.ReadUInt32BigEndian(address)
-            : BinaryPrimitives.ReadUInt128BigEndian(address);
-        if (_scopes.TryGetValue(key, out var scope))
-            return scope;
+        if (_scopes.TryGetValue(key, out var peer))
+            return peer;
         if (_scopes.Count >= 4096)
             _scopes.Clear();
-        return _scopes[key] = PcLimitScope.ScopeOf(new IPAddress(address), loopback: false, pastALink: false);
+        var ip = new IPAddress(address);
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        return _scopes[key] = (ip, PcLimitScope.ScopeOf(ip, loopback: false, pastALink: false));
     }
 }

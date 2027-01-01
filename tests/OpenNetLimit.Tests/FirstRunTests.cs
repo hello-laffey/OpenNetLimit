@@ -15,6 +15,7 @@ public sealed class FirstRunTests : IDisposable
     private Dictionary<string, string> AppEnvironment => new()
     {
         [UiPaths.SettingsDirectoryVariable] = _settingsDir,
+        ["OPENNETLIMIT_CONNECT_ONLY"] = "1",
         ["OPENNETLIMIT_UI_CULTURE"] = "en-US"
     };
 

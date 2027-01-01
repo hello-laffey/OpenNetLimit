@@ -333,6 +333,53 @@ public class PipeServerTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OnlyConfirmedResetClearsHistoryAndItLeavesSessionAndRulesIntact(bool monitorOnly)
+    {
+        using var monitor = new TrafficMonitor(TimeSpan.FromSeconds(1), null, sampleOnTimer: false);
+        var rules = new RuleEngine();
+        rules.AddRule(new BandwidthRule { ProcessName = "browser", DownloadBytesPerSecond = 1024 });
+        var alerts = new BandwidthAlertTracker(monitor);
+        var control = new ControlPlaneState { MonitorOnly = monitorOnly };
+        var logger = new RecordingLogger();
+        var server = new PipeServer(monitor, rules, alerts, control, LocalMmdbGeoIpResolverTests.Disabled, logger);
+        Task<string> Send(string verb, string arg = "") => server.ProcessCommandAsync(verb, arg, CancellationToken.None);
+        var dir = Directory.CreateTempSubdirectory("onl-reset-");
+        var runner = new Service.PeriodicMaintenanceRunner(monitor, alerts, control, Path.Combine(dir.FullName, "traffic.db"), logger);
+        try
+        {
+            runner.Start();
+            monitor.RecordBytes(10, "browser", 200, false, scope: TrafficScope.All, viaProxy: true);
+            runner.RecordStats();
+            monitor.RecordBytes(10, "browser", 30, true);
+            var before = await Send("STATS_SESSION");
+            Assert.Contains("\"proxyBytesReceived\":200", before);
+            Assert.Contains("\"totalBytesSent\":30", before);
+            Assert.Contains("confirmation", await Send("STATS_RESET"));
+            control.ChangesRefused = "locked";
+            Assert.Contains("locked", await Send("STATS_RESET", "CONFIRM"));
+            Assert.Contains("browser", await Send("STATS_TOP"));
+            control.ChangesRefused = null;
+            Assert.Equal("""{"ok":true}""", await Send("STATS_RESET", "CONFIRM"));
+            runner.RecordStats();
+            Assert.Equal("[]", await Send("STATS_TOP"));
+            Assert.Equal(before, await Send("STATS_SESSION"));
+            Assert.Equal(1024, Assert.Single(rules.GetAllRules()).DownloadBytesPerSecond);
+            monitor.RecordBytes(10, "browser", 11, false);
+            runner.RecordStats();
+            Assert.Equal(11, Assert.Single(control.StatsProvider!.GetTopProcesses()).TotalBytesReceived);
+        }
+        finally
+        {
+            await runner.StopAsync();
+            runner.FlushAndDisposeStatsDb();
+            dir.Delete(recursive: true);
+        }
+        Assert.Contains("unavailable", await Send("STATS_RESET", "CONFIRM"));
+    }
+
+    [Theory]
     [InlineData("STATS_HOURLY")]
     [InlineData("STATS_DAILY")]
     public async Task Stats_ForAnAppTypedWithExeOrOtherCase_FindItsHistory(string command)

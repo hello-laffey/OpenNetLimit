@@ -16,6 +16,7 @@ public sealed class ControlPlaneState
     public Func<DiagnosticInfo>? DiagnosticProvider { get; set; }
     public Func<IReadOnlyList<object>>? ConnectionLogProvider { get; set; }
     public TrafficStatsDb? StatsProvider { get; set; }
+    internal Action? ResetHistoryHandler { get; set; }
 
     /// <summary>What's wrong with the traffic history, for <see cref="DiagnosticInfo.HistoryProblem"/>. Null when nothing is.</summary>
     public string? HistoryProblem { get; set; }

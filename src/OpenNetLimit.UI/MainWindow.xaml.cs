@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using OpenNetLimit.Core.Models;
+using OpenNetLimit.Core.Security;
 using OpenNetLimit.UI.Services;
 using OpenNetLimit.UI.ViewModels;
 using Forms = System.Windows.Forms;
@@ -13,12 +14,17 @@ namespace OpenNetLimit.UI;
 
 public partial class MainWindow : Window
 {
-    private readonly MainViewModel _viewModel = new();
+    private readonly MainViewModel _viewModel;
     private Forms.NotifyIcon? _trayIcon;
     private Forms.ContextMenuStrip? _trayMenu;
     private System.Drawing.Icon? _trayIconImage;
-    private Forms.ToolStripMenuItem? _showTrayItem;
-    private Forms.ToolStripMenuItem? _exitTrayItem;
+    private readonly Forms.ToolStripMenuItem _showTrayItem = new();
+    private readonly Forms.ToolStripMenuItem _startTrayItem = new();
+    private readonly Forms.ToolStripMenuItem _stopTrayItem = new();
+    private readonly Forms.ToolStripMenuItem _installTrayItem = new();
+    private readonly Forms.ToolStripMenuItem _uninstallTrayItem = new();
+    private readonly Forms.ToolStripMenuItem _exitUiTrayItem = new();
+    private readonly Forms.ToolStripMenuItem _exitAllTrayItem = new();
     private Forms.ToolStripMenuItem? _pauseTrayItem;
     private Forms.ToolStripMenuItem? _stayPausedTrayItem;
     private Forms.ToolStripMenuItem? _profilesTrayItem;
@@ -27,19 +33,22 @@ public partial class MainWindow : Window
     private Forms.ToolStripMenuItem? _speedWindowItem;
     private SpeedWindow? _speedWindow;
     private bool _forceClose;
-    private bool _confirmingTrayExit;
+    private bool _confirming;
     private bool _syncingProfileCombo;
     private bool _openingSettings;
 
-    public MainWindow()
+    public MainWindow() : this(false, false) { }
+
+    internal MainWindow(bool launchEngine, bool minimized)
     {
+        _viewModel = new MainViewModel(launchEngine, minimized);
         ApplyFlowDirection();
         InitializeComponent();
         WindowFit.Apply(this, WindowFit.WorkAreaUnderCursor(this));
         DataContext = _viewModel;
         _viewModel.BandwidthAlertRaised += OnBandwidthAlertRaised;
         _viewModel.TrayNoticeRaised += OnTrayNotice;
-        _viewModel.EngineStateChanged += UpdateTrayPauseState;
+        _viewModel.EngineStateChanged += UpdateTrayEngineState;
         _viewModel.ProfilesChanged += OnProfilesChanged;
         _viewModel.AskPromptsArrived += OnAskPromptsArrived;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
@@ -51,8 +60,13 @@ public partial class MainWindow : Window
         UpdateLimitColumnHeader();
         InitializeTrayIcon();
         StateChanged += OnStateChanged;
-        // The Rules tab's publisher check is for someone looking at it, not a window in the tray.
-        IsVisibleChanged += (_, _) => _viewModel.IsRulesTabActive = IsVisible && RulesTab.IsSelected;
+        IsVisibleChanged += (_, _) =>
+        {
+            UpdatePolling();
+            if (IsVisible && RulesTab.IsSelected)
+                ReloadOpenTab();
+        };
+        ChartCard.IsVisibleChanged += (_, _) => _viewModel.ChartVisible = ChartCard.IsVisible;
         Closing += OnClosing;
         Closed += OnClosed;
     }
@@ -84,11 +98,16 @@ public partial class MainWindow : Window
     {
         var menu = new Forms.ContextMenuStrip { ShowItemToolTips = true };
         _trayMenu = menu;
-        _showTrayItem = new Forms.ToolStripMenuItem(LocalizationManager.Text("Tray_Show"), null, (_, _) => RestoreFromTray());
+        _showTrayItem.Click += (_, _) => RestoreFromTray();
         menu.Items.Add(_showTrayItem);
         _speedWindowItem = new Forms.ToolStripMenuItem(LocalizationManager.Text("Tray_SpeedWindow"), null,
             (_, _) => ShowSpeedWindow(_speedWindow is null));
         menu.Items.Add(_speedWindowItem);
+        menu.Items.Add("-");
+        _startTrayItem.Click += OnStartMonitoring;
+        _stopTrayItem.Click += OnStopMonitoring;
+        menu.Items.Add(_startTrayItem);
+        menu.Items.Add(_stopTrayItem);
         menu.Items.Add("-");
         _pauseTrayItem = new Forms.ToolStripMenuItem(LocalizationManager.Text("Tray_Pause"), null, async (_, _) =>
         {
@@ -103,6 +122,11 @@ public partial class MainWindow : Window
         menu.Items.Add(_stayPausedTrayItem);
         _profilesTrayItem = new Forms.ToolStripMenuItem(LocalizationManager.Text("Tray_Profile"));
         menu.Items.Add(_profilesTrayItem);
+        menu.Items.Add("-");
+        _installTrayItem.Click += OnInstallService;
+        _uninstallTrayItem.Click += OnUninstallService;
+        menu.Items.Add(_installTrayItem);
+        menu.Items.Add(_uninstallTrayItem);
         menu.Items.Add("-");
         _closeToTrayItem = new Forms.ToolStripMenuItem(LocalizationManager.Text("Tray_CloseToTray"), null, (_, _) =>
         {
@@ -122,32 +146,22 @@ public partial class MainWindow : Window
         });
         menu.Items.Add(_startMinimizedItem);
         menu.Items.Add("-");
-        // Connection and admin state aren't observable, so the items are brought up to date as the menu opens.
-        menu.Opening += (_, _) =>
+        _exitUiTrayItem.Click += OnExitUi;
+        _exitAllTrayItem.Click += OnExitAll;
+        menu.Items.Add(_exitUiTrayItem);
+        menu.Items.Add(_exitAllTrayItem);
+        // A tray click can reach the app even while a modal question is awaiting an answer.
+        menu.Opening += (_, e) =>
         {
-            UpdateTrayPauseState();
+            if (_confirming || _forceClose)
+            {
+                e.Cancel = true;
+                return;
+            }
+            UpdateTrayEngineState();
             UpdateTrayProfileMenu();
             UpdateTrayPreferenceItems();
         };
-        _exitTrayItem = new Forms.ToolStripMenuItem(LocalizationManager.Text("Tray_Exit"), null, (_, _) =>
-        {
-            if (_confirmingTrayExit)
-                return;
-            _confirmingTrayExit = true;
-            try
-            {
-                if (!UiPreferences.ShouldProceedWithTrayExit(_viewModel.AskModeEnabled, ConfirmAskModeTrayExit))
-                    return;
-            }
-            finally
-            {
-                _confirmingTrayExit = false;
-            }
-            _forceClose = true;
-            DisposeTrayResources();
-            System.Windows.Application.Current?.Shutdown();
-        });
-        menu.Items.Add(_exitTrayItem);
 
         var executablePath = Environment.ProcessPath;
         _trayIconImage = executablePath is not null
@@ -163,7 +177,7 @@ public partial class MainWindow : Window
         };
 
         _trayIcon.DoubleClick += (_, _) => RestoreFromTray();
-        UpdateTrayPauseState();
+        UpdateTrayEngineState();
         UpdateTrayProfileMenu();
         UpdateTrayPreferenceItems();
     }
@@ -263,6 +277,7 @@ public partial class MainWindow : Window
         if (_speedWindow is not null)
             return;
         _speedWindow = new SpeedWindow(_viewModel);
+        _speedWindow.IsVisibleChanged += (_, e) => _viewModel.SpeedWindowVisible = (bool)e.NewValue;
         _speedWindow.Closed += (_, _) =>
         {
             _speedWindow = null;
@@ -272,13 +287,31 @@ public partial class MainWindow : Window
         _speedWindow.Show();
     }
 
-    private void UpdateTrayPauseState()
+    // If Windows can't tell us what's installed, or another window owns a portable engine,
+    // ordinary Exit must still be available without promising to stop or keep a service running.
+    private bool OffersBasicTrayExit => !_viewModel.EngineBusy && !_viewModel.CanExitAll && !_viewModel.CanLeaveRunning;
+
+    private void UpdateTrayEngineState()
     {
         if (_trayIcon is null || _pauseTrayItem is null || _stayPausedTrayItem is null)
             return;
 
+        _showTrayItem.Text = $"{LocalizationManager.Text("Tray_Show")} · {_viewModel.EngineModeDisplay}";
+        _startTrayItem.Text = LocalizationManager.Text("Monitoring_Start");
+        _startTrayItem.Enabled = _viewModel.CanStartMonitoring;
+        _stopTrayItem.Text = LocalizationManager.Text("Monitoring_Stop");
+        _stopTrayItem.Enabled = _viewModel.CanStopMonitoring;
+        _installTrayItem.Text = LocalizationManager.Text("Setup_InstallService");
+        _installTrayItem.Enabled = _viewModel.CanInstallService;
+        _uninstallTrayItem.Text = LocalizationManager.Text("Monitoring_Uninstall");
+        _uninstallTrayItem.Enabled = _viewModel.CanUninstallService;
+        _exitUiTrayItem.Text = LocalizationManager.Text(OffersBasicTrayExit ? "Tray_Exit" : "Monitoring_ExitUi");
+        _exitUiTrayItem.Enabled = _viewModel.CanLeaveRunning || OffersBasicTrayExit;
+        _exitAllTrayItem.Text = LocalizationManager.Text("Monitoring_ExitAll");
+        _exitAllTrayItem.Enabled = _viewModel.CanExitAll;
+
         var paused = _viewModel.IsPaused;
-        var canControl = _viewModel.CanControlEngine;
+        var canControl = !_viewModel.EngineBusy && _viewModel.CanControlEngine;
         var hint = _viewModel.IsAdmin ? null : LocalizationManager.Text("Menu_AdminRequired");
 
         _pauseTrayItem.Text = LocalizationManager.Text(paused ? "Tray_Resume" : "Tray_Pause");
@@ -301,6 +334,12 @@ public partial class MainWindow : Window
     {
         if (e.PropertyName == nameof(MainViewModel.TrayTooltip))
             UpdateTrayTooltip();
+        else if (_trayMenu?.Visible == true && e.PropertyName is
+                 nameof(MainViewModel.EngineModeDisplay) or nameof(MainViewModel.EngineBusy) or
+                 nameof(MainViewModel.CanStartMonitoring) or nameof(MainViewModel.CanStopMonitoring) or
+                 nameof(MainViewModel.CanInstallService) or nameof(MainViewModel.CanUninstallService) or
+                 nameof(MainViewModel.CanLeaveRunning) or nameof(MainViewModel.CanExitAll))
+            UpdateTrayEngineState();
     }
 
     private void OnTrayNotice(TrayNotice notice) =>
@@ -333,11 +372,17 @@ public partial class MainWindow : Window
 
     private void OnClosing(object? sender, CancelEventArgs e)
     {
+        if (!_forceClose && (_confirming || _viewModel.EngineBusy))
+        {
+            e.Cancel = true;
+            return;
+        }
+
         var decision = UiPreferences.DecideWindowClose(
             _forceClose,
             UiPreferences.Load().CloseToTray,
             _viewModel.AskModeEnabled,
-            () => ChoiceDialog.ForAskMode().Ask(this));
+            () => Ask(ChoiceDialog.ForAskMode()));
 
         if (decision == WindowCloseAction.HideToTray)
         {
@@ -352,7 +397,88 @@ public partial class MainWindow : Window
         }
     }
 
-    private bool ConfirmAskModeTrayExit() => ChoiceDialog.ForAskModeFromTray().Ask(this) == WindowCloseAction.Close;
+    private WindowCloseAction Ask(ChoiceDialog dialog)
+    {
+        _confirming = true;
+        try
+        {
+            return dialog.Ask(this);
+        }
+        finally
+        {
+            _confirming = false;
+        }
+    }
+
+    private bool Confirm(ChoiceDialog dialog) => Ask(dialog) == WindowCloseAction.Close;
+
+    private void OnOpenEngineMenu(object sender, RoutedEventArgs e) => OpenMenuUnder(EngineMenuButton);
+
+    // Both menus use these handlers. Check again at click time: the engine can change while a menu is open.
+    private bool EngineActionBlocked => _forceClose || _confirming || _viewModel.EngineBusy;
+
+    private async Task<bool> ShowResultAsync(Task<bool> operation)
+    {
+        bool succeeded = await operation;
+        if (!succeeded && !_forceClose)
+            RestoreFromTray(); // The view model puts the reason in the main window's notice.
+        return succeeded;
+    }
+
+    private async void OnStartMonitoring(object? sender, EventArgs e)
+    {
+        if (EngineActionBlocked || !_viewModel.CanStartMonitoring)
+            return;
+        if (_viewModel.RequiresServiceEnable && !Confirm(ChoiceDialog.ForEnableService()))
+            return;
+        await ShowResultAsync(_viewModel.StartMonitoringAsync());
+    }
+
+    private async void OnStopMonitoring(object? sender, EventArgs e)
+    {
+        if (!EngineActionBlocked && _viewModel.CanStopMonitoring)
+            await ShowResultAsync(_viewModel.StopMonitoringAsync());
+    }
+
+    private async void OnInstallService(object? sender, EventArgs e)
+    {
+        if (EngineActionBlocked || !_viewModel.CanInstallService)
+            return;
+        var dialog = ChoiceDialog.ForInstallService(UiPreferences.Load().PortableMonitorOnly);
+        if (Confirm(dialog))
+            await ShowResultAsync(_viewModel.InstallServiceAsync(dialog.MonitorOnlyOption.IsChecked == true));
+    }
+
+    private async void OnUninstallService(object? sender, EventArgs e)
+    {
+        if (!EngineActionBlocked && _viewModel.CanUninstallService && Confirm(ChoiceDialog.ForUninstallService()))
+            await ShowResultAsync(_viewModel.UninstallServiceAsync());
+    }
+
+    private void OnExitUi(object? sender, EventArgs e)
+    {
+        bool basicExit = sender == _exitUiTrayItem && OffersBasicTrayExit;
+        if (EngineActionBlocked || (!basicExit && !_viewModel.CanLeaveRunning))
+            return;
+        if (UiPreferences.ShouldProceedWithTrayExit(_viewModel.AskModeEnabled,
+                () => Confirm(ChoiceDialog.ForAskModeFromTray())))
+            ExitApp();
+    }
+
+    private async void OnExitAll(object? sender, EventArgs e)
+    {
+        if (EngineActionBlocked || !_viewModel.CanExitAll)
+            return;
+        if (_viewModel.CanStopMonitoring && !await ShowResultAsync(_viewModel.StopMonitoringAsync()))
+            return;
+        ExitApp();
+    }
+
+    private void ExitApp()
+    {
+        RequestForceClose();
+        Close();
+    }
 
     private async void OnTogglePause(object sender, RoutedEventArgs e)
     {
@@ -370,13 +496,9 @@ public partial class MainWindow : Window
 
     private void OnRestartAsAdmin(object sender, RoutedEventArgs e)
     {
-        var startInfo = UiPreferences.BuildElevationStartInfo(Environment.ProcessPath,
-            SettingsCarry.ArgumentsFor(UiPaths.SettingsDirectory, System.Security.Principal.WindowsIdentity.GetCurrent().User));
-        if (startInfo is null)
-            return;
         try
         {
-            System.Diagnostics.Process.Start(startInfo);
+            System.Diagnostics.Process.Start(PortableEngine.ElevateUi(minimized: false))?.Dispose();
         }
         catch (Win32Exception ex) when (UiPreferences.IsUacCancelled(ex))
         {
@@ -388,7 +510,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OnStartService(object sender, RoutedEventArgs e) => await _viewModel.StartServiceAsync();
     private async void OnSetStartWithWindows(object sender, RoutedEventArgs e) => await _viewModel.SetStartWithWindowsAsync();
 
     private void RestoreFromTray()
@@ -403,7 +524,7 @@ public partial class MainWindow : Window
     {
         _viewModel.BandwidthAlertRaised -= OnBandwidthAlertRaised;
         _viewModel.TrayNoticeRaised -= OnTrayNotice;
-        _viewModel.EngineStateChanged -= UpdateTrayPauseState;
+        _viewModel.EngineStateChanged -= UpdateTrayEngineState;
         _viewModel.ProfilesChanged -= OnProfilesChanged;
         _viewModel.AskPromptsArrived -= OnAskPromptsArrived;
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
@@ -497,6 +618,37 @@ public partial class MainWindow : Window
 
     private void OnAppSelectionChanged(object sender, SelectionChangedEventArgs e) =>
         _viewModel.SelectedProcesses = ProcessGrid.SelectedItems.OfType<ProcessViewModel>().ToList();
+
+    private void OnApplicationMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        var grid = (System.Windows.Controls.DataGrid)sender;
+        var row = ItemsControl.ContainerFromElement(grid, e.OriginalSource as DependencyObject) as DataGridRow;
+        if (row is null && grid == TopAppsGrid)
+        {
+            e.Handled = true;
+            return;
+        }
+
+        // Right-clicking within a multi-selection keeps the other rows selected. Capture this
+        // row's path now, before the next refresh can reorder or recycle its container.
+        var path = row?.Item switch
+        {
+            TopApplicationRow app => app.Target.ProcessPath,
+            ProcessViewModel process => process.ProcessPath,
+            _ => null
+        };
+        var item = grid == TopAppsGrid ? HistoryFileLocation : LiveFileLocation;
+        item.IsEnabled = LocalDrivePathValidator.HasLocalDrivePrefix(path);
+        item.Tag = item.IsEnabled ? path : null;
+        item.ToolTip = item.IsEnabled ? path : LocalizationManager.Text(
+            string.IsNullOrWhiteSpace(path) ? "History_NoPath" : "History_FileUnavailable");
+    }
+
+    private async void OnOpenFileLocation(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string path })
+            await _viewModel.OpenFileLocationAsync(path);
+    }
 
     private async void OnPresetLimit(object sender, RoutedEventArgs e)
     {
@@ -791,6 +943,7 @@ public partial class MainWindow : Window
             UiPreferences.Save(UiPreferences.Load() with
             {
                 CloseToTray = dialog.ResultPreferences.CloseToTray,
+                PortableMonitorOnly = dialog.ResultPreferences.PortableMonitorOnly,
                 UseBitsPerSecond = dialog.ResultPreferences.UseBitsPerSecond,
                 TextSizePercent = dialog.ResultPreferences.TextSizePercent
             });
@@ -826,6 +979,9 @@ public partial class MainWindow : Window
 
             if (dialog.ResultRestApiOn is { } restApiOn)
                 await _viewModel.SetRestApiAsync(restApiOn);
+
+            if (dialog.ResultDataRoot is { } root)
+                await ShowResultAsync(_viewModel.ChangeStorageAsync(root));
         }
         finally
         {
@@ -876,18 +1032,30 @@ public partial class MainWindow : Window
     private void OnTabChanged(object sender, SelectionChangedEventArgs e)
     {
         // Selection changes in the grids and combo boxes inside the tabs bubble up here too.
-        if (e.Source is not System.Windows.Controls.TabControl)
+        if (e.Source != MainTabs || !IsInitialized)
             return;
-        _viewModel.IsConnectionLogActive = ConnectionLogTab.IsSelected;
-        _viewModel.IsRulesTabActive = IsVisible && RulesTab.IsSelected;
-        ReloadOpenTab();
+        UpdatePolling();
+        if (IsVisible && !HistoryTab.IsSelected)
+            ReloadOpenTab();
     }
+
+    private void UpdatePolling()
+    {
+        _viewModel.IsConnectionLogActive = IsVisible && ConnectionLogTab.IsSelected;
+        _viewModel.IsRulesTabActive = IsVisible && RulesTab.IsSelected;
+        _viewModel.SetWindowActivity(IsVisible, RealtimeTab.IsSelected);
+    }
+
+    // The page itself also leaves and returns when the window goes to the tray.
+    private async void OnHistoryVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e) =>
+        await _viewModel.HistoryViewModel.SetVisibleAsync((bool)e.NewValue);
 
     /// <summary>Fills the tab that's open, when it's picked and again when the service comes back.</summary>
     private async void ReloadOpenTab()
     {
+        if (!IsVisible) return;
         if (HistoryTab.IsSelected)
-            await _viewModel.HistoryViewModel.LoadDataAsync();
+            await _viewModel.HistoryViewModel.SetVisibleAsync(HistoryPage.IsVisible);
         else if (RulesTab.IsSelected)
             await _viewModel.RulesViewModel.RefreshAsync();
         else if (ConnectionLogTab.IsSelected)
@@ -1153,6 +1321,12 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void OnResetHistory(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel.CanResetHistory && Confirm(ChoiceDialog.ForHistoryReset()))
+            await _viewModel.ResetHistoryAsync();
+    }
+
     private async void OnHistoryRefresh(object sender, RoutedEventArgs e)
     {
         await _viewModel.HistoryViewModel.LoadDataAsync();
@@ -1189,15 +1363,21 @@ public partial class MainWindow : Window
     {
         if (appliedCulture is not null)
             Thread.CurrentThread.CurrentUICulture = appliedCulture;
-        if (_showTrayItem is not null)
-            _showTrayItem.Text = LocalizationManager.Text("Tray_Show");
-        if (_exitTrayItem is not null)
-            _exitTrayItem.Text = LocalizationManager.Text("Tray_Exit");
-        UpdateTrayPauseState();
+        UpdateTrayEngineState();
         UpdateTrayProfileMenu();
         UpdateTrayPreferenceItems();
         UpdateLimitColumnHeader();
+        // WPF changes the parser, but leaves the previous language's text in the editor.
+        // Reformat before a focus change can turn 3/2 into a different day.
+        RefreshDateText(HistoryStartDate);
+        RefreshDateText(HistoryEndDate);
         FlowDirection = flow;
+    }
+
+    private static void RefreshDateText(DatePicker picker)
+    {
+        if (picker.SelectedDate is { } day)
+            picker.Text = day.ToString("d", picker.Language.GetSpecificCulture());
     }
 
     private void OnDisplayUnitChanged(OpenNetLimit.Core.RateDisplayUnit _)

@@ -876,23 +876,13 @@ public static partial class DiagnoseBundle
     }
 
     /// <summary>The folder the service keeps its state in.</summary>
-    public static string ServiceDataFolder =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OpenNetLimit");
+    public static string ServiceDataFolder => DataLocation.EngineDirectory;
 
-    /// <summary>Where the app saves bundles unless told otherwise: %LOCALAPPDATA%\OpenNetLimit\Diagnostics.</summary>
-    public static string DefaultFolder => Path.Combine(UserFolder, "Diagnostics");
+    /// <summary>Where the app saves bundles unless told otherwise.</summary>
+    public static string DefaultFolder => Path.Combine(DataLocation.UserDirectory, "Diagnostics");
 
     /// <summary>Where <c>onl selftest</c> leaves its last result for the bundle, one per Windows user.</summary>
-    public static string LastSelfTestPath => Path.Combine(UserFolder, "last-selftest.txt");
-
-    private static string UserFolder
-    {
-        get
-        {
-            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            return Path.Combine(string.IsNullOrEmpty(local) ? Path.GetTempPath() : local, "OpenNetLimit");
-        }
-    }
+    public static string LastSelfTestPath => Path.Combine(DataLocation.UserDirectory, "last-selftest.txt");
 
     /// <summary>A new bundle's file name, with the time it was made.</summary>
     public static string NewFileName() =>

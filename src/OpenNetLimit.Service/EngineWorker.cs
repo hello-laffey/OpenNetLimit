@@ -18,9 +18,7 @@ public class EngineWorker : BackgroundService
     internal const string UnloadingReason = EngineLifecycleController.UnloadingReason;
     internal const string LoadingReason = EngineLifecycleController.LoadingReason;
 
-    internal static readonly string DefaultDataDir = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-        "OpenNetLimit");
+    internal static readonly string DefaultDataDir = Core.DataLocation.EngineDirectory;
 
     private readonly IPacketInterceptor _interceptor;
     private readonly IRuleEngine _ruleEngine;

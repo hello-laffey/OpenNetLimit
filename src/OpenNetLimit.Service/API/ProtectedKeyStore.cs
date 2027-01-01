@@ -16,9 +16,7 @@ public static class ProtectedKeyStore
     private const int CRED_PERSIST_LOCAL_MACHINE = 2;
     private const int ERROR_NOT_FOUND = 1168;
 
-    private static readonly string LegacyKeyFilePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-        "OpenNetLimit", "apikey.protected");
+    private static readonly string LegacyKeyFilePath = Path.Combine(EngineWorker.DefaultDataDir, "apikey.protected");
 
     public static string? LoadKey()
     {

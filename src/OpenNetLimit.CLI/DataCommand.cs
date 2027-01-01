@@ -103,8 +103,17 @@ internal static class DataCommand
     /// </summary>
     internal static string? Problem(string folder)
     {
-        if (!Path.IsPathFullyQualified(folder) || Path.GetFullPath(folder) != folder || Path.GetFileName(folder) != "OpenNetLimit")
+        if (!Path.IsPathFullyQualified(folder) || Path.GetFullPath(folder) != folder)
             return $"'{folder}' isn't where OpenNetLimit keeps its data.";
+        if (Path.GetFileName(folder) != Core.DataLocation.FolderName)
+        {
+            // A configured store may be removed, never its parent or sibling user settings.
+            if (Core.DataLocation.Root is not { } root || folder != Path.Combine(root, Core.DataLocation.EngineName))
+                return $"'{folder}' isn't where OpenNetLimit keeps its data.";
+            for (var parent = new DirectoryInfo(root); parent is not null; parent = parent.Parent)
+                if (parent.Exists && IsLink(parent))
+                    return $"{parent.FullName} is a link to another folder.";
+        }
         return Directory.Exists(folder) && IsLink(new DirectoryInfo(folder))
             ? $"{folder} is a link to another folder. Delete the link and what it points at yourself."
             : null;

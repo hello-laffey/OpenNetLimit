@@ -204,16 +204,19 @@ public sealed class HistoryAndEmptyStateTests
                         Assert.True(part.DesiredSize.Width <= has, $"{part} needs {part.DesiredSize.Width:0} and has {has:0}");
                     }
 
-                    // And its smallest height still has room for the chart and the table under it.
-                    ((TabControl)tab.Parent).SelectedItem = tab;
+                    // On first open, even the smallest window gives the table more room than the chart.
                     var root = (FrameworkElement)window.Content;
                     root.Measure(new Size(window.MinWidth - 16, window.MinHeight - 39));
                     root.Arrange(new Rect(0, 0, window.MinWidth - 16, window.MinHeight - 39));
                     root.UpdateLayout();
+                    Assert.Same(tab, window.MainTabs.SelectedItem);
+                    Assert.Equal(0, window.MainTabs.SelectedIndex);
+                    Assert.Same(window.RealtimeTab, window.MainTabs.Items[1]);
                     var below = (Grid)((Grid)content).Children[1];
                     var needs = below.RowDefinitions.Sum(row => row.Height.IsStar ? row.MinHeight : row.Height.Value);
                     Assert.True(below.ActualHeight > 0 && ((Grid)content).RowDefinitions[1].ActualHeight >= needs,
                         $"The chart and the table need {needs:0} and have {((Grid)content).RowDefinitions[1].ActualHeight:0}");
+                    Assert.True(window.TopAppsGrid.ActualHeight > below.RowDefinitions[2].ActualHeight);
                 }
                 finally
                 {
@@ -364,6 +367,58 @@ public sealed class HistoryAndEmptyStateTests
 
         var waiting = MainViewModel.ComputeProcessEmptyMessage(isConnected: true, visibleCount: 0, hasFilter: false);
         Assert.Equal(LocalizationManager.Text("ProcessGrid_EmptyWaiting"), waiting);
+    }
+
+    [Fact]
+    public void HistoryDateEditors_KeepTheSameDaysWhenTheDateOrderChanges()
+    {
+        WpfApp.Run(() =>
+        {
+            var original = LocalizationManager.CurrentCultureCode;
+            try
+            {
+                LocalizationManager.SetCulture("en", save: false);
+                var window = new OpenNetLimit.UI.MainWindow();
+                try
+                {
+                    // Realize the selected tab before editing: its DataContext arrives via the content presenter.
+                    var root = (FrameworkElement)window.Content;
+                    var size = new Size(window.Width - 16, window.Height - 39);
+                    root.Measure(size);
+                    root.Arrange(new Rect(size));
+                    root.UpdateLayout();
+                    var start = window.HistoryStartDate;
+                    var end = window.HistoryEndDate;
+                    var history = Assert.IsType<HistoryViewModel>(start.DataContext);
+                    var first = new DateTime(2028, 2, 3);
+                    var last = new DateTime(2028, 2, 29);
+                    start.Text = "2/3/2028";
+                    var popup = (System.Windows.Controls.Primitives.Popup)end.Template.FindName("PART_Popup", end);
+                    var calendar = Assert.IsType<Calendar>(popup.Child);
+                    calendar.SelectedDate = last;
+                    Assert.True(history.IsCustom);
+
+                    foreach (var language in new[] { "es", "zh-Hans", "ko" })
+                    {
+                        LocalizationManager.SetCulture(language, save: false);
+                        var culture = System.Globalization.CultureInfo.CreateSpecificCulture(language);
+                        Assert.Equal(first.ToString("d", culture), start.Text);
+                        Assert.Equal(last.ToString("d", culture), end.Text);
+                        Assert.Equal(first, history.RangeStart);
+                        Assert.Equal(last, history.RangeEnd);
+                    }
+                }
+                finally
+                {
+                    window.RequestForceClose();
+                    window.Close();
+                }
+            }
+            finally
+            {
+                LocalizationManager.SetCulture(original, save: false);
+            }
+        });
     }
 
     [Fact]
@@ -559,7 +614,8 @@ public sealed class HistoryAndEmptyStateTests
             var reply = new TaskCompletionSource<string?>();
             using var vm = new HistoryViewModel(_ => reply.Task, () => connected);
             await vm.LoadDataAsync();
-            Assert.Equal(LocalizationManager.Text("Empty_NotConnected"), vm.ChartEmptyText);
+            Assert.Equal(LocalizationManager.Text("Empty_NotConnected"), vm.TopEmptyText);
+            Assert.Null(vm.ChartEmptyText);
             Assert.False(vm.IsLoadingChart);
 
             connected = true;
@@ -572,7 +628,7 @@ public sealed class HistoryAndEmptyStateTests
             await load;
             Assert.False(vm.IsLoadingChart);
             Assert.Equal(LocalizationManager.Text("History_ChartEmpty"), vm.ChartEmptyText);
-            Assert.Equal(LocalizationManager.Text("History_TopAppsEmpty"), vm.TopEmptyText);
+            Assert.Equal(LocalizationManager.Text("History_WaitingForTraffic"), vm.TopEmptyText);
 
             // An error reply isn't an empty history.
             reply = new TaskCompletionSource<string?>();
@@ -580,6 +636,59 @@ public sealed class HistoryAndEmptyStateTests
             await vm.LoadDataAsync();
             Assert.Equal(LocalizationManager.Text("History_LoadFailed"), vm.ChartEmptyText);
             Assert.Equal(LocalizationManager.Text("History_LoadFailed"), vm.TopEmptyText);
+        });
+    }
+
+    [Fact]
+    public void UsageOnlyPollsTheVisibleCurrentPeriodAndNeverReplacesANewerRange()
+    {
+        WpfApp.RunAndWait(async () =>
+        {
+            var connected = false;
+            var sent = new List<string>();
+            var pending = new TaskCompletionSource<string?>();
+            using var vm = new HistoryViewModel(command =>
+            {
+                sent.Add(command);
+                if (command.StartsWith("STATS_HOURLY", StringComparison.Ordinal))
+                    return Task.FromResult<string?>("""[{"period":"2026-01-01T01","bytesReceived":25}]""");
+                if (command == """STATS_TOP {"days":1}""")
+                    return sent.Count == 2 ? Task.FromResult<string?>("""[{"processName":"reader","totalBytesReceived":25}]""") : pending.Task;
+                return Task.FromResult<string?>("[]");
+            }, () => connected);
+
+            await vm.SetVisibleAsync(true);
+            await vm.RefreshCurrentAsync();
+            Assert.Empty(sent);
+            connected = true;
+            await vm.SetVisibleAsync(true);
+            Assert.Equal("25 B", vm.AllAppsTotal);
+            var tick = vm.RefreshCurrentAsync();
+            Assert.True(vm.CanExport);
+            Assert.True(vm.HasTopApplications);
+            var overlap = vm.RefreshCurrentAsync();
+            Assert.True(overlap.IsCompletedSuccessfully);
+            Assert.Equal(4, sent.Count);
+
+            vm.RangeStart = new DateTime(2000, 1, 1);
+            vm.RangeEnd = new DateTime(2000, 1, 2);
+            pending.SetResult("""[{"processName":"late","totalBytesReceived":50}]""");
+            await tick;
+            Assert.False(vm.HasTopApplications);
+            Assert.Null(vm.AllAppsTotal);
+            Assert.Equal(LocalizationManager.Text("History_TopAppsEmpty"), vm.TopEmptyText);
+            sent.Clear();
+            await vm.RefreshCurrentAsync();
+            Assert.Empty(sent);
+
+            vm.RangeEnd = DateTime.UtcNow.Date.AddDays(1);
+            sent.Clear();
+            await vm.RefreshCurrentAsync();
+            Assert.Contains(sent, command => command.StartsWith("STATS_TOP", StringComparison.Ordinal));
+            await vm.SetVisibleAsync(false);
+            sent.Clear();
+            await vm.RefreshCurrentAsync();
+            Assert.Empty(sent);
         });
     }
 

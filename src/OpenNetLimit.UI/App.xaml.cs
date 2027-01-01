@@ -71,7 +71,7 @@ public partial class App : System.Windows.Application
         ThemeManager.ApplySavedTheme();
 
         bool startMinimized = UiPreferences.HasMinimizedArg(e.Args);
-        if (OpensWizard(SetupWizard.IsFirstRun, startMinimized))
+        if (OpensWizard(SetupWizard.IsFirstRun, startMinimized) && !e.Args.Contains("--continue-startup"))
         {
             // The wizard is the only window while it's open. Under the default
             // OnLastWindowClose mode, closing it (Finish, Skip or X) shut the app down
@@ -84,7 +84,9 @@ public partial class App : System.Windows.Application
                 return;
         }
 
-        var mainWindow = new MainWindow();
+        var connectOnly = e.Args.Contains("--connect-only", StringComparer.OrdinalIgnoreCase)
+            || Environment.GetEnvironmentVariable("OPENNETLIMIT_CONNECT_ONLY") == "1";
+        var mainWindow = new MainWindow(!connectOnly, startMinimized);
         MainWindow = mainWindow;
         ShutdownMode = ShutdownMode.OnMainWindowClose;
         if (!startMinimized)
@@ -151,7 +153,8 @@ public partial class App : System.Windows.Application
                     _exitRequested = true;
                     (MainWindow as MainWindow)?.RequestForceClose();
                     Shutdown();
-                }));
+                }),
+                prefix: UiPaths.InstancePrefix);
             return _singleInstance is not null;
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or System.IO.IOException or WaitHandleCannotBeOpenedException)

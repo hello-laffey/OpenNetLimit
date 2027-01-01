@@ -2,13 +2,13 @@ using System.Diagnostics;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
+using OpenNetLimit.UI.Services;
 using Xunit;
 
 namespace OpenNetLimit.Tests;
 
 /// <summary>
-/// The decisions in Install-Service.ps1 and build-release.ps1. The scripts themselves never run
-/// here: only the functions in them do, in Windows PowerShell and, where it's installed, PowerShell 7.
+/// Test the read-only package check and individual script functions, never an installation.
 /// </summary>
 public sealed class ScriptTests : IDisposable
 {
@@ -66,6 +66,25 @@ public sealed class ScriptTests : IDisposable
         Allow(_root, SignedIn, FileSystemRights.Modify);
 
         Assert.Equal($"{NameOf(SignedIn)} can change {_root}", OtherWriter(shell));
+    }
+
+    [Fact]
+    public async Task InstallPreflight_ReportsTheWritableFileAndAccountBeforeAnyElevation()
+    {
+        LockServiceFolder();
+        var script = Path.Combine(Service, "Install-Service.ps1");
+        File.Copy(Script("Install-Service.ps1"), script);
+        var library = Path.Combine(Service, "runtimes", "WinDivert.dll");
+        File.WriteAllLines(Path.Combine(Service, "service-files.txt"), ["OpenNetLimit.Service.exe", @"runtimes\WinDivert.dll"]);
+        Assert.Null(await SetupCheck.CheckInstallAsync(script));
+
+        Allow(library, Users, FileSystemRights.Write);
+        var warning = await SetupCheck.CheckInstallAsync(script);
+        Assert.Contains(library, warning);
+        Assert.Contains(NameOf(Users), warning);
+
+        File.Delete(library);
+        Assert.Contains(@"runtimes\WinDivert.dll", await SetupCheck.CheckInstallAsync(script));
     }
 
     [Fact]

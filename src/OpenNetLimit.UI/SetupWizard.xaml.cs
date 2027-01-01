@@ -10,7 +10,7 @@ namespace OpenNetLimit.UI;
 
 public partial class SetupWizard : Window
 {
-    private static readonly string MarkerPath = UiPaths.SettingsFile("setup-complete");
+    private static string MarkerPath => UiPaths.SettingsFile("setup-complete");
 
     public static bool IsFirstRun => !File.Exists(MarkerPath);
 
@@ -19,7 +19,9 @@ public partial class SetupWizard : Window
         LocalizationManager.ApplyFlowDirection(this);
         InitializeComponent();
         WindowFit.Apply(this, WindowFit.WorkAreaUnderCursor(this));
+        MonitorOnlyCheck.IsChecked = UiPreferences.Load().PortableMonitorOnly;
         UpdateStepVisuals();
+        Closing += (_, e) => e.Cancel = _fixing;
     }
 
     private void OnNext(object sender, RoutedEventArgs e)
@@ -76,7 +78,12 @@ public partial class SetupWizard : Window
         var service = SetupCheck.Service(install, running, SetupCheck.InstallScript is not null);
         ShowLine(ServiceMark, ServiceState, service);
         _serviceFix = service.Fix;
-        MonitorOnlyCheck.Visibility = service.Fix == ServiceFix.Install ? Visibility.Visible : Visibility.Collapsed;
+        if (!_fixing)
+        {
+            BtnNext.IsEnabled = BtnSkip.IsEnabled = MonitorOnlyCheck.IsEnabled = true;
+            BtnBack.IsEnabled = Pages.SelectedIndex > 0;
+        }
+        MonitorOnlyCheck.Visibility = install == ServiceInstallState.NotInstalled ? Visibility.Visible : Visibility.Collapsed;
         ServiceFixButton.Visibility = service.Fix == ServiceFix.None ? Visibility.Collapsed : Visibility.Visible;
         var fixKey = service.Fix == ServiceFix.Install ? "Setup_InstallService" : "Action_StartService";
         ServiceFixButton.SetBinding(ContentControl.ContentProperty, Localized(fixKey));
@@ -103,16 +110,25 @@ public partial class SetupWizard : Window
         var startInfo = fix switch
         {
             ServiceFix.Start => ServiceStart.BuildStartInfo(),
-            ServiceFix.Install when SetupCheck.InstallScript is { } script => SetupCheck.BuildInstallStartInfo(script, MonitorOnlyCheck.IsChecked == true),
+            ServiceFix.Install when SetupCheck.InstallScript is { } script => SetupCheck.BuildScriptStartInfo(script, MonitorOnlyCheck.IsChecked == true),
             _ => null
         };
         if (startInfo is null)
             return;
         _fixing = true;
         ServiceFixButton.IsEnabled = false;
+        BtnNext.IsEnabled = BtnSkip.IsEnabled = BtnBack.IsEnabled = MonitorOnlyCheck.IsEnabled = false;
         ServiceState.Text = LocalizationManager.Text("Setup_CheckWorking");
         try
         {
+            if (fix == ServiceFix.Install && SetupCheck.InstallScript is { } package
+                && await SetupCheck.CheckInstallAsync(package) is { } reason)
+            {
+                _fixing = false;
+                await CheckAsync();
+                ShowLine(ServiceMark, ServiceState, new CheckLine(CheckMark.Missing, reason));
+                return;
+            }
             var exitCode = await ServiceStart.RunAsync(startInfo);
             if (exitCode is not null and not (0 or ServiceStart.AlreadyRunning))
             {
@@ -132,7 +148,7 @@ public partial class SetupWizard : Window
                 await Task.Delay(TimeSpan.FromSeconds(1));
             }
         }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or System.IO.IOException)
         {
             _fixing = false;
             await CheckAsync();
@@ -153,7 +169,12 @@ public partial class SetupWizard : Window
         // Nothing is left to skip on the last page. A hidden button doesn't answer Escape, so Finish does.
         var last = Pages.SelectedIndex == Pages.Items.Count - 1;
         BtnSkip.Visibility = last ? Visibility.Hidden : Visibility.Visible;
-        BtnNext.IsCancel = last;
+        // Button.OnClick checks IsCancel *after* the Click handler returns. Setting it here
+        // would dismiss the wizard on Next, skipping Finish and losing the selected mode.
+        if (last)
+            Dispatcher.BeginInvoke(() => BtnNext.IsCancel = Pages.SelectedIndex == Pages.Items.Count - 1);
+        else
+            BtnNext.IsCancel = false;
     }
 
     /// <summary>The step you're on is filled in and outlined, the ones behind you have a check, and the rest are muted.</summary>
@@ -184,8 +205,10 @@ public partial class SetupWizard : Window
         DialogResult = true;
     }
 
-    private static void MarkComplete()
+    private void MarkComplete()
     {
+        if (MonitorOnlyCheck.Visibility == Visibility.Visible)
+            UiPreferences.Save(UiPreferences.Load() with { PortableMonitorOnly = MonitorOnlyCheck.IsChecked == true });
         try
         {
             var dir = Path.GetDirectoryName(MarkerPath);

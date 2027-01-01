@@ -9,6 +9,8 @@ public class DiagnosticInfo
 
     /// <summary>The service observes ETW network events without loading WinDivert or enforcing rules.</summary>
     public bool MonitorOnly { get; set; }
+    /// <summary>The UI owns this engine process instead of the Windows Service Control Manager.</summary>
+    public bool Portable { get; set; }
 
     /// <summary>Why the packet engine isn't running, when the service knows. Null when it's healthy.</summary>
     public string? EngineError { get; set; }

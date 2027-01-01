@@ -754,12 +754,12 @@ public class RuleReconcilerTests
         private readonly TrafficMonitor _stats = new();
         public bool Failing { get; set; } = true;
         public void RecordBytes(uint processId, string processName, int byteCount, bool isUpload, string? processPath = null,
-            DateTime? namedAt = null, long? namedAtTickMs = null, TrafficScope scope = TrafficScope.Internet, bool repeated = false) =>
-            _stats.RecordBytes(processId, processName, byteCount, isUpload, processPath, namedAt, namedAtTickMs, scope, repeated);
+            DateTime? namedAt = null, long? namedAtTickMs = null, TrafficScope scope = TrafficScope.Internet, bool repeated = false, bool viaProxy = false) =>
+            _stats.RecordBytes(processId, processName, byteCount, isUpload, processPath, namedAt, namedAtTickMs, scope, repeated, viaProxy);
         public ProcessTrafficInfo? GetProcessInfo(uint processId) => _stats.GetProcessInfo(processId);
         public IReadOnlyList<ProcessTrafficInfo> GetAllProcesses() =>
             Failing ? throw new InvalidOperationException("stats unavailable") : _stats.GetAllProcesses();
-        public TrafficSnapshot TakeSnapshot() => new();
+        public TrafficSnapshot TakeSnapshot(bool includeProcesses = true) => new();
         public TrafficUsageDelta TakeUsage() => new();
         public event Action<TrafficSnapshot>? OnSnapshot { add { } remove { } }
     }

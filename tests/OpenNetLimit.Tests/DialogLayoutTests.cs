@@ -500,6 +500,27 @@ public sealed class DialogLayoutTests
         Assert.True(left >= footer.Padding.Left - 0.5, $"The first button starts at {left}, outside the {footer.Padding.Left} padding.");
     });
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ServiceInstallation_OffersThePortableDriverChoice_ButEnterCancels(bool monitorOnly) => InEnglish(() =>
+    {
+        var dialog = ChoiceDialog.ForInstallService(monitorOnly);
+        try
+        {
+            LayOut(dialog);
+            Assert.True(dialog.MonitorOnlyOption.ActualHeight > 0);
+            Assert.Equal(monitorOnly, dialog.MonitorOnlyOption.IsChecked);
+            Assert.Contains("WinDivert", AutomationProperties.GetName(dialog.MonitorOnlyOption));
+            Assert.True(dialog.CancelButton.IsDefault);
+            Assert.False(dialog.ConfirmButton.IsDefault);
+        }
+        finally
+        {
+            dialog.Close();
+        }
+    });
+
     [Fact]
     public void TheWizardsLastPage_HasNothingToSkip_AndEscapeStillFinishes() => InEnglish(() =>
     {
@@ -509,6 +530,9 @@ public sealed class DialogLayoutTests
 
         wizard.BtnNext.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         wizard.BtnNext.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        // While the second Next click is unwinding it must not cancel the dialog.
+        Assert.False(wizard.BtnNext.IsCancel);
+        wizard.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
         Assert.Equal(Visibility.Hidden, wizard.BtnSkip.Visibility);
         Assert.True(wizard.BtnNext.IsCancel);
 
@@ -575,6 +599,10 @@ public sealed class DialogLayoutTests
         yield return new ProfileNameDialog();
         yield return ChoiceDialog.ForAskMode();
         yield return ChoiceDialog.ForAskModeFromTray();
+        yield return ChoiceDialog.ForInstallService(monitorOnly: true);
+        yield return ChoiceDialog.ForUninstallService();
+        yield return ChoiceDialog.ForEnableService();
+        yield return ChoiceDialog.ForStorageChange();
         yield return new SetupWizard();
         using var vm = new MainViewModel { IsAdmin = true };
         ShowPrompts(vm, Prompt("first"), Prompt("second"));

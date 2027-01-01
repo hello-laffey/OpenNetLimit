@@ -16,16 +16,21 @@ internal sealed record HistoryProgramInfo(HistoryFileState State, string? Descri
 /// </summary>
 internal sealed class HistoryProgramCache
 {
-    private const int Capacity = 256;
+    private static readonly HistoryProgramInfo Unavailable = new(HistoryFileState.Unavailable);
+    private static readonly HistoryProgramInfo Missing = new(HistoryFileState.Missing);
     private readonly SemaphoreSlim _reader = new(1);
-    private readonly Dictionary<string, (DateTime Modified, long Length, HistoryProgramInfo Info)> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ProgramPathCache<(DateTime Created, DateTime Modified, long Length, HistoryProgramInfo Info)> _cache = new(256);
 
     public async Task<HistoryProgramInfo> ReadAsync(string path, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!LocalDrivePathValidator.HasLocalDrivePrefix(path))
+            return Unavailable;
+
         await _reader.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            return await Task.Run(() => ReadLocal(path), cancellationToken).ConfigureAwait(false);
+            return await Task.Run(() => ReadLocal(path, cancellationToken), cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -33,37 +38,51 @@ internal sealed class HistoryProgramCache
         }
     }
 
-    private HistoryProgramInfo ReadLocal(string path)
+    private HistoryProgramInfo ReadLocal(string path, CancellationToken cancellationToken)
     {
         try
         {
             // Never pass a network path, mapped drive, cloud placeholder or unverified link to
             // the version, icon or signature readers. Access denied is not evidence of deletion.
-            if (!LocalDrivePathValidator.HasLocalDrivePrefix(path) || new DriveInfo(path[..3]).DriveType != DriveType.Fixed)
-                return new(HistoryFileState.Unavailable);
+            if (new DriveInfo(path[..3]).DriveType != DriveType.Fixed)
+                return Unavailable;
             if (!LocalDrivePathValidator.TryResolveLocalFile(path, out var local, out var status, out _))
-                return new(status == LocalPathValidationStatus.NotFound ? HistoryFileState.Missing : HistoryFileState.Unavailable);
+            {
+                _cache.Remove(path);
+                return status == LocalPathValidationStatus.NotFound ? Missing : Unavailable;
+            }
             var file = new FileInfo(local);
             if ((file.Attributes & (FileAttributes.Offline | FileAttributes.ReparsePoint)) != 0)
-                return new(HistoryFileState.Unavailable);
+            {
+                _cache.Remove(local);
+                return Unavailable;
+            }
+
+            var created = file.CreationTimeUtc;
             var modified = file.LastWriteTimeUtc;
             var length = file.Length;
-            if (_cache.TryGetValue(local, out var cached) && cached.Modified == modified && cached.Length == length)
-                return cached.Info;
+            if (_cache.TryGet(local, out var cached))
+            {
+                if (cached.Created == created && cached.Modified == modified && cached.Length == length)
+                    return cached.Info;
+                _cache.Remove(local);
+            }
 
+            cancellationToken.ThrowIfCancellationRequested();
             var version = FileVersionInfo.GetVersionInfo(local);
+            cancellationToken.ThrowIfCancellationRequested();
             var signature = Authenticode.VerifyEmbedded(local);
+            cancellationToken.ThrowIfCancellationRequested();
             var icon = AppIcons.Read(local);
             var info = new HistoryProgramInfo(HistoryFileState.Present, Label(version.FileDescription), Label(version.CompanyName), signature, icon);
-            if (_cache.Count == Capacity && !_cache.ContainsKey(local))
-                _cache.Remove(_cache.Keys.First());
-            _cache[local] = (modified, length, info);
+            _cache.Add(local, (created, modified, length, info));
             return info;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException
             or System.Security.SecurityException or System.ComponentModel.Win32Exception)
         {
-            return new(HistoryFileState.Unavailable);
+            _cache.Remove(path);
+            return Unavailable;
         }
     }
 

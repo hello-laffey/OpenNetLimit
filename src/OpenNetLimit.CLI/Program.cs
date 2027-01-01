@@ -29,6 +29,9 @@ public static class Program
             return 1;
         }
 
+        // Local OS counters remain available even if the engine is unresponsive or REST is disabled.
+        if (args[0].Equals("memory", StringComparison.OrdinalIgnoreCase))
+            return await MemoryCommand.RunAsync(args[1..], Console.Out, Console.Error);
         if (WordsOfPlainCommand(args) is { } words && CommandOptions.Parse(args[words..], Console.Error) is null)
             return 1;
 
@@ -1651,6 +1654,8 @@ public static class Program
 
             Commands:
               status                          Service status and diagnostics
+              memory [--watch]                Local UI and engine memory; --watch samples every minute
+                                              and flags sustained private memory growth (Ctrl+C stops)
               snapshot                        Current per-process traffic snapshot
               processes                       Tracked processes
               health                          Liveness check
